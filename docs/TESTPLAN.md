@@ -59822,3 +59822,4 @@ d| 4.x | ❌→✅ Generic GPU: the A330 resets `sim/cockpit/electrical/gpu_on` 
 | 4.4 | ✅ (rolling, see 4.2) → `DEPARTED`; engine start not tested. |
 | 4.5, 4.6 | ✅ chocks placed in X-Plane taken over, `ARRIVED` 10 s after stopping, GPU requested, auto-deboarding → `IDLE`, payload 0 (time factor was instant). |
 | 4.8 | ✅ `smartLoad/chocks_toggle` places the chocks. |
+| 6 | ✅ A319 and A346 loaded at EDDH (smartLoad automatic ground services off). Datarefs/commands dumped to `docs/toliss/`; results in SPEC 9.2. On the A346, writing `NoPax`/`FwdCargo`/`AftCargo`/`WriteFOB` + `SetWeightAndCG` works (O-1). |

@@ -632,22 +632,32 @@ and fuel datarefs directly is overwritten by the ToLiss systems. The adapter
 therefore drives ToLiss's own loading interface (the values the ISCS / loading
 dialogs use) step by step.
 
-**Candidate datarefs — all must be verified in the test session** (with
-DataRefTool and the smartLoad probe, section 9.4). Names below are working
-assumptions, not confirmed facts:
+Verified in the first sim session (2026-10-25, A319 V1.11 and A346 V1.5,
+cold & dark at a gate; full dumps in `docs/toliss/`). "w" = writable from a
+plugin; writes followed by `AirbusFBW/SetWeightAndCG` were checked on the
+A346.
 
-| Purpose | Candidate |
-|---|---|
-| Passenger count | `AirbusFBW/NoPax` |
-| Passenger distribution (fwd/aft) | `AirbusFBW/PaxDistrib` |
-| Forward cargo (kg) | `AirbusFBW/FwdCargo` |
-| Aft cargo (kg) | `AirbusFBW/AftCargo` |
-| Fuel on board target | `AirbusFBW/WriteFOB` (or equivalent) |
-| Apply weights | command `AirbusFBW/SetWeightAndCG` (or equivalent) |
-| Chocks | `AirbusFBW/Chocks` |
-| GPU available/connected | `AirbusFBW/EnableExternalPower` |
-| EXT PWR pushbutton | element of `AirbusFBW/ElecOHPArray` (index tbd) |
-| ZFW / ZFWCG / GW CG | ToLiss read-only weight datarefs (tbd) |
+| Purpose | Dataref / command | Remarks |
+|---|---|---|
+| Passenger count | `AirbusFBW/NoPax` (float, w) | ✅ applied by `SetWeightAndCG` |
+| Passenger distribution (fwd/aft) | `AirbusFBW/PaxDistrib` (float, w) | 0–1 |
+| Forward cargo (kg) | `AirbusFBW/FwdCargo` (float, w) | ✅ |
+| Aft cargo (kg) | `AirbusFBW/AftCargo` (float, w) | ✅ (A319/A346: bulk is part of aft) |
+| Fuel on board target | `AirbusFBW/WriteFOB` (float, w) | ✅ applied at once by `SetWeightAndCG`; gradual fuelling = repeated small steps (to tune) |
+| Apply weights | command `AirbusFBW/SetWeightAndCG` | ✅ writes `m_fixed`, `m_stations[]`, `m_fuel[]`, CG |
+| Result | `sim/flightmodel/weight/m_stations[]` | ToLiss uses XP12 payload stations: cabin fwd/aft = pax × 100 kg × distribution, then fwd and aft cargo |
+| CG | `AirbusFBW/CGLocationPercent`, `AirbusFBW/FMSCGLocation` (r) | %MAC, follows `SetWeightAndCG` (A346 36.4 → 27.0 %) |
+| ZFW / ZFWCG (FMS INIT) | `toliss_airbus/init/ZFW`, `toliss_airbus/init/ZFWCG` (float, w) | 0 / −1 when not entered |
+| Fuel per tank | `toliss_airbus/fuelTankContent_kgs[]`, `sim/flightmodel/weight/m_fuel[]` | |
+| Chocks | `AirbusFBW/Chocks` (int, w) | ToLiss's own chocks (X-Plane `is_chocked` stays 0); 1 at a cold & dark start |
+| GPU available | `AirbusFBW/EnableExternalPower`, `…PowerB` (int, w) | 0 cuts external power at once |
+| EXT PWR pushbutton | `AirbusFBW/ElecOHPArray[3]` (A346 B: `[15]`); commands `toliss_airbus/eleccommands/ExtPowOn/Off/Toggle` (A346: also `ExtPowAOn`, `ExtPowBOn`, …) | `ExtPowOn` right after enabling the GPU did not latch – check the AVAIL delay |
+| Parking brake | `AirbusFBW/ParkBrake` (int, w); `sim/flightmodel/controls/parkbrake` follows | A319 accumulator 0.85 at a cold & dark start, `acf_park_brake_trap` 0 |
+| Doors | `AirbusFBW/PaxDoorArray[]`, `AirbusFBW/CargoDoorArray[]` (r), modes `…DoorModeArray[]` (w), commands `toliss_airbus/door_commands/*` | for M5 door logic |
+
+At a cold & dark start ToLiss keeps the last loading (A319: 97 pax,
+`m_fixed` 11504 kg; A346: 94 pax, cargo 4718 kg), i.e. the aircraft does not
+start empty.
 
 If a ToLiss interface is not writable from outside (or only by command), the
 adapter uses whatever mechanism works (dataref write, command, or "set value
@@ -1232,7 +1242,7 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 
 | # | Topic | Note |
 |---|---|---|
-| O-1 | ToLiss datarefs/commands | All candidates in 9.2 to be verified in T1. Possibly ToLiss restricts external writes. |
+| O-1 | ToLiss datarefs/commands | Verified (9.2): loading datarefs are writable and applied by `SetWeightAndCG`. Open: step size / rate for gradual loading, EXT PWR latch timing. |
 | O-2 | XP12 payload stations | Exact dataref names and writability to be verified. |
 | O-3 | XP12 default chocks/GPU | Solved: XP12 ground services (8.6). Still to check: aircraft where the GPU cart cannot be called (`sim/cockpit2/electrical/GPU_can_be_called_for` = 0). |
 | O-4 | Chocks removal rule | Parking brake transition + beacon rule (8.3) to be checked in practice. |
