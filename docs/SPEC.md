@@ -2,7 +2,7 @@
 
 | Item | Value |
 |---|---|
-| Document version | 0.1 (draft) |
+| Document version | 0.2 (draft) |
 | Status | For review |
 | Target simulator | X-Plane 12 (XPLM SDK 4.x) |
 | First platform | Linux x86_64; Windows and macOS later |
@@ -94,6 +94,9 @@ These are kept in mind so that the architecture does not block them later
 2. The user switches EXT PWR off in the overhead → the GPU is disconnected.
 3. The user sets the parking brake → the chocks are removed (rules in
    section 8.3).
+4. Alternatively the user switches the beacon on, or presses
+   **Remove chocks** / **Disconnect GPU** in the UI → chocks and GPU are
+   removed.
 
 ### UC-3 Arrival
 1. The aircraft stops at the gate: on ground, ground speed ≈ 0, parking brake
@@ -481,8 +484,14 @@ Active in state `LOADED` (or after **Ready for departure**), and in `IDLE`/
   released to set) while chocks are on → chocks removed after 10–30 s.
   On a real Airbus the parking brake is often released once the chocks are in
   place, and set again before pushback. This rule matches that procedure.
-  - Fallback (configurable, default on): if the parking brake was never
-    released, chocks are removed when the **beacon is switched on**.
+- **Beacon on:** when the beacon is switched **on**, chocks *and* GPU are
+  removed (if still in place), after 5–15 s. This covers the case where the
+  parking brake was never released and EXT PWR was not switched off.
+  Configurable, default on.
+- **Buttons:** for the same case, the UI always shows **Remove chocks** and
+  **Disconnect GPU** buttons while they are in place (Simple view and
+  above). The same actions are available as menu entries and commands
+  (`smartLoad/chocks_toggle`, `smartLoad/gpu_toggle`).
 - Chocks are never removed while the aircraft is in `ARRIVED`/`UNLOADING`
   within the arrival debounce, to avoid placing and removing them at once.
 
@@ -805,7 +814,8 @@ losing data.
 - Passengers, cargo (kg), block fuel (kg).
 - **Start**, **Pause**, **Deboard**, time factor selector.
 - One progress bar per area (pax, cargo, fuel) and overall ETA.
-- Chocks/GPU status icons with toggle.
+- Chocks/GPU status with buttons **Place/Remove chocks** and
+  **Connect/Disconnect GPU**.
 
 **Standard** (adds)
 - Pax weight / bag weight (from SimBrief or manual).
@@ -878,7 +888,7 @@ weights, window geometry, last loadsheet.
     "arrival_debounce_s": 10,
     "departure_gpu": true,
     "departure_chocks": true,
-    "chocks_beacon_fallback": true,
+    "remove_on_beacon": true,
     "session_start_ground_services": true
   },
   "loading": {
@@ -959,8 +969,8 @@ Checklist (to be expanded into `docs/TESTPLAN.md`):
    payload change correctly, CG plausible.
 5. Real-time boarding/fuelling/cargo with all time factors.
 6. Arrival rule → chocks + GPU + auto-deboard.
-7. Departure rules → GPU off via EXT PWR, chocks off via parking brake and
-   beacon fallback.
+7. Departure rules → GPU off via EXT PWR, chocks off via parking brake,
+   both off via beacon and via UI buttons.
 8. External change detection (ToLiss ISCS, XP W&B dialog).
 9. UI closed during loading → loading continues; reconnect works.
 10. Aircraft change / sim restart → no crash, clean state.
@@ -989,7 +999,7 @@ Checklist (to be expanded into `docs/TESTPLAN.md`):
 | O-1 | ToLiss datarefs/commands | All candidates in 9.2 to be verified in T1. Possibly ToLiss restricts external writes. |
 | O-2 | XP12 payload stations | Exact dataref names and writability to be verified. |
 | O-3 | XP12 default chocks/GPU | Whether XP12 offers generic chocks datarefs for all aircraft. |
-| O-4 | Chocks removal rule | Parking brake transition + beacon fallback (8.3) to be checked in practice. |
+| O-4 | Chocks removal rule | Parking brake transition + beacon rule (8.3) to be checked in practice. |
 | O-5 | CG / %MAC | Shown only where the aircraft provides it (ToLiss) or the profile has arms + MAC data. |
 | O-6 | Start of UI from plugin | Launching the Python UI from the X-Plane menu (nice to have). |
 | O-7 | UI packaging | pip install for v1; standalone executables later. |
