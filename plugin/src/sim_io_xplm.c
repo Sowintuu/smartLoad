@@ -133,6 +133,20 @@ static void xp_set_vf(void *ctx, sl_dataref ref, const float *values,
     }
 }
 
+static sl_simcmd xp_find_command(void *ctx, const char *name)
+{
+    (void)ctx;
+    return XPLMFindCommand(name);
+}
+
+static void xp_command_once(void *ctx, sl_simcmd cmd)
+{
+    (void)ctx;
+    if (cmd != NULL) {
+        XPLMCommandOnce(cmd);
+    }
+}
+
 static void xp_versions(void *ctx, sl_sim_versions *out)
 {
     XPLMHostApplicationID host;
@@ -164,5 +178,7 @@ sl_sim_io sl_sim_xplm_init(void)
     io.get_vf = xp_get_vf;
     io.get_vi = xp_get_vi;
     io.set_vf = xp_set_vf;
+    io.find_command = xp_find_command;
+    io.command_once = xp_command_once;
     return io;
 }

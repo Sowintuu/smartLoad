@@ -251,7 +251,10 @@ def test_ground_services_turnaround(qapp, devhost, tmp_settings):
     assert ground(view)["departure_armed"]
     assert view.ready_button.text() == "Departure rules active"
 
-    # EXT PWR off -> GPU removed; beacon on -> chocks removed.
+    # The pilot switches EXT PWR on and later off -> GPU removed;
+    # beacon on -> chocks removed.
+    devhost.command("extpwr 1")
+    assert wait_until(lambda: ground(view).get("ext_pwr"))
     devhost.command("extpwr 0")
     assert wait_until(lambda: not ground(view).get("gpu"))
     devhost.command("beacon 1")

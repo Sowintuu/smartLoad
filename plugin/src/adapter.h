@@ -28,6 +28,9 @@ struct sl_adapter {
     /* Shows chocks / GPU in the aircraft. 0 = done, -1 = not supported. */
     int (*set_chocks)(sl_adapter *ad, int on);
     int (*set_gpu)(sl_adapter *ad, int on);
+    /* Chocks as the aircraft shows them (also placed from outside
+     * smartLoad): 1 on, 0 off, -1 unknown. */
+    int (*chocks_state)(sl_adapter *ad);
     /* EXT PWR switch in the cockpit: 1 on, 0 off, -1 unknown. */
     int (*ext_pwr_switch)(sl_adapter *ad);
     /* Set by init: the aircraft shows chocks / GPU itself. */

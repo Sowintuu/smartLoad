@@ -77,7 +77,7 @@ static void print_status(const sl_sim_mock *m)
     fprintf(stderr,
             "ground %.0f, gs %.1f kt, engines %.0f, brake %.1f, beacon %.0f,"
             " paused %d, fuel %.0f/%.0f/%.0f kg, payload %.0f kg,"
-            " gpu_on %.0f\n",
+            " ext pwr %.0f, gpu volts %.0f, chocks %.0f\n",
             sl_sim_mock_get(m, "sim/flightmodel/failures/onground_any", 0),
             sl_sim_mock_get(m, "sim/flightmodel/position/groundspeed", 0)
                 / 0.514444,
@@ -90,7 +90,10 @@ static void print_status(const sl_sim_mock *m)
             sl_sim_mock_get(m, "sim/flightmodel/weight/m_fuel", 1),
             sl_sim_mock_get(m, "sim/flightmodel/weight/m_fuel", 2),
             sl_sim_mock_get(m, "sim/flightmodel/weight/m_fixed", 0),
-            sl_sim_mock_get(m, "sim/cockpit/electrical/gpu_on", 0));
+            sl_sim_mock_get(m, "sim/cockpit/electrical/gpu_on", 0),
+            sl_sim_mock_get(m, "sim/cockpit2/electrical/GPU_generator_volts",
+                            0),
+            sl_sim_mock_get(m, "sim/flightmodel2/gear/is_chocked", 0));
 }
 
 /* "cmd chocks_toggle" -> sl_command */

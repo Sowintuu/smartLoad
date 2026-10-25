@@ -66,6 +66,25 @@ float sl_sim_mock_get(const sl_sim_mock *mock, const char *name, int index)
     return 0.0f;
 }
 
+static sl_mock_cmd *lookup_cmd(const sl_sim_mock *mock, const char *name)
+{
+    int i;
+
+    for (i = 0; i < mock->n_cmds; i++) {
+        if (strcmp(mock->cmds[i].name, name) == 0) {
+            return (sl_mock_cmd *)&mock->cmds[i];
+        }
+    }
+    return NULL;
+}
+
+int sl_sim_mock_command_count(const sl_sim_mock *mock, const char *name)
+{
+    const sl_mock_cmd *cmd = lookup_cmd(mock, name);
+
+    return cmd != NULL ? cmd->count : -1;
+}
+
 /* ---- sim_io callbacks --------------------------------------------------- */
 
 static double mock_sim_time(void *ctx)
@@ -185,7 +204,50 @@ static void mock_set_vf(void *ctx, sl_dataref ref, const float *values,
     }
 }
 
+static sl_simcmd mock_find_command(void *ctx, const char *name)
+{
+    return name != NULL ? lookup_cmd(ctx, name) : NULL;
+}
+
+static void set_chocks(sl_sim_mock *mock, float on)
+{
+    int i;
+
+    for (i = 0; i < 3; i++) {
+        sl_sim_mock_set(mock, "sim/flightmodel2/gear/is_chocked", i, on);
+    }
+}
+
+static void mock_command_once(void *ctx, sl_simcmd cmd)
+{
+    sl_sim_mock *mock = ctx;
+    sl_mock_cmd *c = cmd;
+    const char *volts = "sim/cockpit2/electrical/GPU_generator_volts";
+
+    if (c == NULL) {
+        return;
+    }
+    c->count++;
+    if (strcmp(c->name, "sim/flight_controls/install_chocks") == 0) {
+        set_chocks(mock, 1.0f);
+    } else if (strcmp(c->name, "sim/flight_controls/remove_chocks") == 0) {
+        set_chocks(mock, 0.0f);
+    } else if (strcmp(c->name, "sim/ground_ops/toggle_gpu_request") == 0) {
+        sl_sim_mock_set(mock, volts, 0,
+                        sl_sim_mock_get(mock, volts, 0) > 0.0f ? 0.0f
+                                                               : 115.0f);
+    }
+}
+
 /* ---- defaults ----------------------------------------------------------- */
+
+static void define_command(sl_sim_mock *mock, const char *name)
+{
+    if (mock->n_cmds < SL_MOCK_MAX_CMDS) {
+        snprintf(mock->cmds[mock->n_cmds++].name, sizeof(mock->cmds[0].name),
+                 "%s", name);
+    }
+}
 
 static void define_value(sl_sim_mock *mock, const char *name, float value)
 {
@@ -240,8 +302,15 @@ sl_sim_io sl_sim_mock_init(sl_sim_mock *mock)
     define_array(mock, "sim/flightmodel/engine/ENGN_running", 16, NULL, 0);
     define_value(mock, "sim/flightmodel/controls/parkbrake", 1.0f);
     define_value(mock, "sim/cockpit2/switches/beacon_on", 0.0f);
-    /* Ground power */
+    /* Ground services: EXT PWR contactor, native chocks and GPU */
     define_value(mock, "sim/cockpit/electrical/gpu_on", 0.0f);
+    define_array(mock, "sim/flightmodel2/gear/is_chocked", 10, NULL, 0);
+    define_value(mock, "sim/cockpit2/electrical/GPU_generator_volts", 0.0f);
+    define_value(mock, "sim/cockpit2/electrical/GPU_can_be_called_for",
+                 1.0f);
+    define_command(mock, "sim/flight_controls/install_chocks");
+    define_command(mock, "sim/flight_controls/remove_chocks");
+    define_command(mock, "sim/ground_ops/toggle_gpu_request");
 
     io.ctx = mock;
     io.sim_time = mock_sim_time;
@@ -256,5 +325,7 @@ sl_sim_io sl_sim_mock_init(sl_sim_mock *mock)
     io.get_vf = mock_get_vf;
     io.get_vi = mock_get_vi;
     io.set_vf = mock_set_vf;
+    io.find_command = mock_find_command;
+    io.command_once = mock_command_once;
     return io;
 }

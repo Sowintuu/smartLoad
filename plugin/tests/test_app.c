@@ -397,6 +397,9 @@ static void tick(sl_app *app, sl_sim_mock *mock, double seconds)
 #define BRAKE_REF "sim/flightmodel/controls/parkbrake"
 #define BEACON_REF "sim/cockpit2/switches/beacon_on"
 #define ENGINE_REF "sim/flightmodel/engine/ENGN_running"
+#define CHOCKED_REF "sim/flightmodel2/gear/is_chocked"
+#define VOLTS_REF "sim/cockpit2/electrical/GPU_generator_volts"
+#define GPU_CMD "sim/ground_ops/toggle_gpu_request"
 
 static void test_ground_services(void)
 {
@@ -406,8 +409,11 @@ static void test_ground_services(void)
     cJSON *msg;
     sl_status st;
 
-    /* Session start at the gate: chocks and GPU in place. */
-    CHECK(sl_sim_mock_get(&mock, GPU_REF, 0) == 1.0f);
+    /* Session start at the gate: X-Plane's chocks and GPU cart in place;
+     * the EXT PWR switch is left to the pilot. */
+    CHECK(sl_sim_mock_get(&mock, CHOCKED_REF, 0) == 1.0f);
+    CHECK(sl_sim_mock_get(&mock, VOLTS_REF, 0) == 115.0f);
+    CHECK(sl_sim_mock_get(&mock, GPU_REF, 0) == 0.0f);
     sl_app_status(app, &st);
     CHECK(st.chocks == 1 && st.gpu == 1 && st.state == SL_STATE_IDLE);
 
@@ -420,12 +426,18 @@ static void test_ground_services(void)
     CHECK(is_ack(request(&c, app,
                          "{\"type\":\"ground\",\"id\":2,"
                          "\"payload\":{\"gpu\":false}}\n")));
-    CHECK(sl_sim_mock_get(&mock, GPU_REF, 0) == 0.0f);
+    CHECK(sl_sim_mock_get(&mock, VOLTS_REF, 0) == 0.0f);
     CHECK(is_ack(request(&c, app,
                          "{\"type\":\"ground\",\"id\":3,"
                          "\"payload\":{\"gpu\":true}}\n")));
+    CHECK(sl_sim_mock_get(&mock, VOLTS_REF, 0) == 115.0f);
+    CHECK(sl_sim_mock_command_count(&mock, GPU_CMD) == 3);
     msg = get_state(&c, app);
     CHECK(bool_at(msg, "chocks") && bool_at(msg, "gpu"));
+    CHECK(!bool_at(msg, "ext_pwr"));
+    cJSON_Delete(msg);
+    sl_sim_mock_set(&mock, GPU_REF, 0, 1.0f); /* pilot: EXT PWR on */
+    msg = get_state(&c, app);
     CHECK(bool_at(msg, "ext_pwr"));
     CHECK(!bool_at(msg, "departure_armed"));
     cJSON_Delete(msg);
@@ -448,6 +460,7 @@ static void test_ground_services(void)
     tick(app, &mock, 0.5);
     sl_app_status(app, &st);
     CHECK(st.gpu == 0 && st.chocks == 1);
+    CHECK(sl_sim_mock_get(&mock, VOLTS_REF, 0) == 0.0f);
 
     /* Beacon on -> chocks removed; engines on -> departed. */
     sl_sim_mock_set(&mock, BEACON_REF, 0, 1.0f);
@@ -467,7 +480,8 @@ static void test_ground_services(void)
     tick(app, &mock, 11.0);
     sl_app_status(app, &st);
     CHECK(st.chocks == 1 && st.gpu == 1);
-    CHECK(sl_sim_mock_get(&mock, GPU_REF, 0) == 1.0f);
+    CHECK(sl_sim_mock_get(&mock, CHOCKED_REF, 0) == 1.0f);
+    CHECK(sl_sim_mock_get(&mock, VOLTS_REF, 0) == 115.0f);
     CHECK(st.pax_on_board == 0);
     CHECK(st.state == SL_STATE_IDLE);
     g_recv_dt = 0.01;
@@ -480,6 +494,17 @@ static void test_ground_services(void)
     sl_app_run_command(app, SL_CMD_GPU_TOGGLE);
     sl_app_status(app, &st);
     CHECK(st.gpu == 0);
+
+    /* Chocks placed from X-Plane's menu are taken over, but only after
+     * smartLoad's own change has had time to show. */
+    CHECK(sl_sim_mock_get(&mock, CHOCKED_REF, 0) == 0.0f);
+    sl_sim_mock_set(&mock, CHOCKED_REF, 1, 1.0f);
+    tick(app, &mock, 1.0);
+    sl_app_status(app, &st);
+    CHECK(st.chocks == 0);
+    tick(app, &mock, 1.5);
+    sl_app_status(app, &st);
+    CHECK(st.chocks == 1);
     sl_app_run_command(app, SL_CMD_START); /* no loadsheet: warning only */
     sl_app_status(app, &st);
     CHECK(st.state == SL_STATE_IDLE);

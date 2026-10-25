@@ -6,8 +6,10 @@
  * Generic adapter: standard X-Plane 12 datarefs (docs/SPEC.md, 9.3).
  * Dataref names are still to be verified in the test session.
  * Payload goes to m_fixed (no CG effect); payload stations come later.
- * Chocks are not shown (no generic dataref known); the GPU uses gpu_on,
- * which also serves as EXT PWR switch.
+ * Chocks and GPU are X-Plane 12's own ground services: visible chocks via
+ * commands, the GPU cart via the ground handling request. gpu_on is only
+ * read: it is the aircraft's EXT PWR contactor, which aircraft like the
+ * Laminar A330 drive themselves.
  */
 #include "adapter.h"
 
@@ -19,6 +21,7 @@
 
 #define XP_TANKS 9
 #define XP_ENGINES 16
+#define XP_GEAR 10
 /* Tanks closer than this to the centre line count as centre tanks. */
 #define CENTER_TANK_X_M 0.5
 
@@ -37,6 +40,13 @@ typedef struct generic_refs {
     sl_dataref parking_brake;
     sl_dataref beacon;
     sl_dataref gpu_on;
+    sl_dataref is_chocked;
+    sl_dataref gpu_volts;
+    sl_simcmd chocks_on;
+    sl_simcmd chocks_off;
+    sl_simcmd gpu_request;  /* toggles the request */
+    int gpu_want;           /* GPU state last asked for, -1 none yet */
+    int gpu_requested;      /* smartLoad's request is active in X-Plane */
 } generic_refs;
 
 static generic_refs g_refs;
@@ -54,6 +64,16 @@ static sl_dataref find(const sl_sim_io *sim, const char *name, int required)
         }
     }
     return ref;
+}
+
+static sl_simcmd find_cmd(const sl_sim_io *sim, const char *name)
+{
+    sl_simcmd cmd = sim->find_command(sim->ctx, name);
+
+    if (cmd == NULL) {
+        SL_INFO("generic: optional command %s not found", name);
+    }
+    return cmd;
 }
 
 static void name_tank(sl_tank *tank, float x, int have_x, int number)
@@ -117,8 +137,16 @@ static int generic_init(sl_adapter *ad, sl_layout *layout)
     r->parking_brake = find(sim, "sim/flightmodel/controls/parkbrake", 1);
     r->beacon = find(sim, "sim/cockpit2/switches/beacon_on", 1);
     r->gpu_on = find(sim, "sim/cockpit/electrical/gpu_on", 0);
-    ad->has_chocks = 0;
-    ad->has_gpu = r->gpu_on != NULL;
+    r->is_chocked = find(sim, "sim/flightmodel2/gear/is_chocked", 0);
+    r->gpu_volts =
+        find(sim, "sim/cockpit2/electrical/GPU_generator_volts", 0);
+    r->chocks_on = find_cmd(sim, "sim/flight_controls/install_chocks");
+    r->chocks_off = find_cmd(sim, "sim/flight_controls/remove_chocks");
+    r->gpu_request = find_cmd(sim, "sim/ground_ops/toggle_gpu_request");
+    r->gpu_want = -1;
+    r->gpu_requested = 0;
+    ad->has_chocks = r->chocks_on != NULL && r->chocks_off != NULL;
+    ad->has_gpu = r->gpu_request != NULL && r->gpu_volts != NULL;
 
     memset(layout, 0, sizeof(*layout));
     layout->n_zones = 1;
@@ -227,20 +255,61 @@ static void generic_write_load(sl_adapter *ad, const sl_layout *layout,
 
 static int generic_set_chocks(sl_adapter *ad, int on)
 {
-    (void)ad;
-    (void)on;
-    return -1;
+    const sl_sim_io *sim = ad->sim;
+    generic_refs *r = ad->priv;
+
+    if (!ad->has_chocks) {
+        return -1;
+    }
+    sim->command_once(sim->ctx, on ? r->chocks_on : r->chocks_off);
+    return 0;
 }
 
+static int generic_chocks_state(sl_adapter *ad)
+{
+    const sl_sim_io *sim = ad->sim;
+    generic_refs *r = ad->priv;
+    int chocked[XP_GEAR] = {0};
+    int n;
+    int i;
+
+    if (!ad->has_chocks || r->is_chocked == NULL) {
+        return -1;
+    }
+    n = sim->get_vi(sim->ctx, r->is_chocked, chocked, 0, XP_GEAR);
+    for (i = 0; i < n; i++) {
+        if (chocked[i]) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
+ * The GPU cart is requested and sent away with one toggle command; there
+ * is no dataref for the request itself, only the voltage once the cart
+ * has arrived (about a minute). So act only when the wanted state changes,
+ * and also send away a cart that was called from X-Plane's own menu.
+ */
 static int generic_set_gpu(sl_adapter *ad, int on)
 {
     const sl_sim_io *sim = ad->sim;
     generic_refs *r = ad->priv;
+    int cart;
 
-    if (r->gpu_on == NULL) {
+    if (!ad->has_gpu) {
         return -1;
     }
-    sim->set_i(sim->ctx, r->gpu_on, on != 0);
+    on = on != 0;
+    if (on == r->gpu_want) {
+        return 0;
+    }
+    r->gpu_want = on;
+    cart = sim->get_f(sim->ctx, r->gpu_volts) > 0.0f;
+    if (on ? !r->gpu_requested && !cart : r->gpu_requested || cart) {
+        sim->command_once(sim->ctx, r->gpu_request);
+    }
+    r->gpu_requested = on;
     return 0;
 }
 
@@ -265,6 +334,7 @@ sl_adapter *sl_adapter_generic(const sl_sim_io *sim)
     g_adapter.write_load = generic_write_load;
     g_adapter.set_chocks = generic_set_chocks;
     g_adapter.set_gpu = generic_set_gpu;
+    g_adapter.chocks_state = generic_chocks_state;
     g_adapter.ext_pwr_switch = generic_ext_pwr_switch;
     g_adapter.sim = sim;
     g_adapter.priv = &g_refs;

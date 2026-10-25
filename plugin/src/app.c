@@ -27,6 +27,8 @@
 #define SL_MAX_WEIGHT_KG 1000000.0
 /* Size limit for flight and plan info echoed back to the clients. */
 #define SL_MAX_INFO_JSON 4096
+/* Delay before chocks written by smartLoad are read back from the sim. */
+#define CHOCKS_SYNC_S 2.0
 
 typedef struct sl_app_client {
     int id;        /* 0 = slot unused */
@@ -49,7 +51,8 @@ struct sl_app {
     sl_ground ground;
     sl_phase phase;
     int ext_pwr;  /* EXT PWR switch: -1 unknown */
-    double setup_in;  /* > 0: aircraft setup pending (sl_app_aircraft_loaded) */
+    double setup_in;        /* > 0: setup pending (sl_app_aircraft_loaded) */
+    double chocks_sync_in;  /* s until chocks are read back from the sim */
     /* "flight" and "plan" objects of the loadsheet, echoed in the state */
     cJSON *sheet_flight;
     cJSON *sheet_plan;
@@ -557,6 +560,24 @@ static void write_ground(sl_app *app)
     }
     app->adapter->set_chocks(app->adapter, g->items[SL_GROUND_CHOCKS].on);
     app->adapter->set_gpu(app->adapter, g->items[SL_GROUND_GPU].on);
+    /* Give the sim time to show them before reading them back. */
+    app->chocks_sync_in = CHOCKS_SYNC_S;
+}
+
+/* Takes over chocks placed or removed outside smartLoad (X-Plane menu). */
+static void sync_chocks(sl_app *app, double dt)
+{
+    const sl_ground_item *item = &app->ground.items[SL_GROUND_CHOCKS];
+    int on;
+
+    if (app->chocks_sync_in > 0.0) {
+        app->chocks_sync_in -= dt;
+        return;
+    }
+    on = app->adapter->chocks_state(app->adapter);
+    if (on >= 0 && on != item->on && item->pending < 0) {
+        sl_ground_set(&app->ground, SL_GROUND_CHOCKS, on);
+    }
 }
 
 static void setup_aircraft(sl_app *app)
@@ -1176,6 +1197,7 @@ static void update_ground(sl_app *app, double dt, int paused)
     sl_ground_inputs in;
     int result;
 
+    sync_chocks(app, dt);
     app->ext_pwr = app->adapter->ext_pwr_switch(app->adapter);
     in.state = app->turn.state;
     in.phase = app->phase;

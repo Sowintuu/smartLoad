@@ -535,7 +535,7 @@ always active on the ground.
 
 - **GPU removal:** when the aircraft's EXT PWR switch is switched **off**
   (ToLiss: EXT PWR pushbutton; generic: `sim/cockpit/electrical/gpu_on`,
-  which is both the GPU and its switch) → GPU disconnected after 5–15 s.
+  the EXT PWR contactor, only read) → GPU disconnected after 5–15 s.
 - **Chocks removal:** when the parking brake is **set** (transition from
   released to set) while chocks are on → chocks removed after 10–30 s.
   On a real Airbus the parking brake is often released once the chocks are in
@@ -563,12 +563,29 @@ place chocks and connect the GPU immediately.
 
 ### 8.6 Generic aircraft
 
-No generic X-Plane dataref for chocks is known (O-3), so on generic
-aircraft chocks exist only in smartLoad (shown in the UI and as
-`smartLoad/chocks`). The GPU is written to `sim/cockpit/electrical/gpu_on`
-(to verify). Profiles (M4) can name aircraft-specific datarefs. The
-`aircraft` message tells the UI whether chocks / GPU are visible in the
-aircraft (`capabilities.chocks_visible`, `capabilities.gpu_visible`).
+Generic aircraft use X-Plane 12's own ground services (verified in the
+first sim session, O-3):
+
+- **Chocks:** commands `sim/flight_controls/install_chocks` /
+  `remove_chocks`. They are visible and hold the wheels. smartLoad reads
+  `sim/flightmodel2/gear/is_chocked[]` back (any gear chocked = on), so
+  chocks placed or removed in X-Plane's own menu are taken over; reading
+  starts 2 s after smartLoad's own change.
+- **GPU:** command `sim/ground_ops/toggle_gpu_request`. A GPU cart drives
+  to the aircraft and supplies power after about a minute
+  (`sim/cockpit2/electrical/GPU_generator_volts` > 0); then the aircraft
+  shows EXT PWR AVAIL and the pilot switches EXT PWR on. As the command is
+  a toggle and no dataref shows the request, smartLoad sends it only when
+  its own GPU state changes; disconnecting also sends away a cart that
+  was called from X-Plane's menu (voltage present). smartLoad never writes
+  `sim/cockpit/electrical/gpu_on`: it is the aircraft's EXT PWR contactor,
+  which aircraft like the Laminar A330 drive themselves.
+
+If the commands are missing, chocks / GPU exist only in smartLoad (UI,
+`smartLoad/chocks`, `smartLoad/gpu`). Profiles (M4) can name
+aircraft-specific datarefs. The `aircraft` message tells the UI whether
+chocks / GPU are visible in the aircraft (`capabilities.chocks_visible`,
+`capabilities.gpu_visible`).
 
 ---
 
@@ -647,8 +664,9 @@ Uses standard X-Plane 12 datarefs (to verify for each in testing):
 | Empty / max weight | `sim/aircraft/weight/acf_m_empty`, `acf_m_max` |
 | Total weight | `sim/flightmodel/weight/m_total` |
 | Aircraft identity | `sim/aircraft/view/acf_ICAO`, `acf_author`, `acf_descrip`, `XPLMGetNthAircraftModel` |
-| GPU | `sim/cockpit/electrical/gpu_on` / commands `sim/electrical/GPU_on`, `GPU_off` |
-| Chocks | XP12 default chocks dataref if available (tbd), else profile only |
+| GPU | command `sim/ground_ops/toggle_gpu_request`, `sim/cockpit2/electrical/GPU_generator_volts` (8.6) |
+| EXT PWR switch | `sim/cockpit/electrical/gpu_on` (read only) |
+| Chocks | commands `sim/flight_controls/install_chocks`, `remove_chocks`; `sim/flightmodel2/gear/is_chocked[]` (8.6) |
 
 Tank names and sequence without a profile come from the tank positions
 (`sim/aircraft/overflow/acf_tank_X`): tanks within 0.5 m of the centre line
@@ -1206,7 +1224,7 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 |---|---|---|
 | O-1 | ToLiss datarefs/commands | All candidates in 9.2 to be verified in T1. Possibly ToLiss restricts external writes. |
 | O-2 | XP12 payload stations | Exact dataref names and writability to be verified. |
-| O-3 | XP12 default chocks/GPU | Whether XP12 offers generic chocks datarefs for all aircraft. |
+| O-3 | XP12 default chocks/GPU | Solved: XP12 ground services (8.6). Still to check: aircraft where the GPU cart cannot be called (`sim/cockpit2/electrical/GPU_can_be_called_for` = 0). |
 | O-4 | Chocks removal rule | Parking brake transition + beacon rule (8.3) to be checked in practice. |
 | O-5 | CG / %MAC | Shown only where the aircraft provides it (ToLiss) or the profile has arms + MAC data. |
 | O-6 | Start of UI from plugin | Launching the Python UI from the X-Plane menu (nice to have). |

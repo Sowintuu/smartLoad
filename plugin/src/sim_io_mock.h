@@ -20,6 +20,18 @@ typedef struct sl_mock_ref {
     float values[SL_MOCK_MAX_VALUES];
 } sl_mock_ref;
 
+#define SL_MOCK_MAX_CMDS 8
+
+/*
+ * Commands of the mock. The X-Plane ground services act at once:
+ * chocks set/clear sim/flightmodel2/gear/is_chocked[0..2], the GPU request
+ * toggles sim/cockpit2/electrical/GPU_generator_volts between 0 and 115.
+ */
+typedef struct sl_mock_cmd {
+    char name[96];
+    int count;  /* times run */
+} sl_mock_cmd;
+
 typedef struct sl_sim_mock {
     double time;
     int paused;
@@ -27,6 +39,8 @@ typedef struct sl_sim_mock {
     sl_sim_versions versions;
     int n_refs;
     sl_mock_ref refs[SL_MOCK_MAX_REFS];
+    int n_cmds;
+    sl_mock_cmd cmds[SL_MOCK_MAX_CMDS];
 } sl_sim_mock;
 
 /* Fills mock with defaults and returns an interface bound to it. */
@@ -40,5 +54,7 @@ void sl_sim_mock_remove(sl_sim_mock *mock, const char *name);
 void sl_sim_mock_set(sl_sim_mock *mock, const char *name, int index,
                      float value);
 float sl_sim_mock_get(const sl_sim_mock *mock, const char *name, int index);
+/* How often a command was run; -1 if the mock does not have it. */
+int sl_sim_mock_command_count(const sl_sim_mock *mock, const char *name);
 
 #endif /* SL_SIM_IO_MOCK_H */

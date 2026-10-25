@@ -24,6 +24,8 @@ typedef struct sl_sim_versions {
 
 /* Opaque dataref handle, NULL = not found. */
 typedef void *sl_dataref;
+/* Opaque handle of an X-Plane command, NULL = not found. */
+typedef void *sl_simcmd;
 
 typedef struct sl_sim_io {
     void *ctx;
@@ -48,6 +50,10 @@ typedef struct sl_sim_io {
                   int count);
     void (*set_vf)(void *ctx, sl_dataref ref, const float *values,
                    int offset, int count);
+
+    /* X-Plane commands. Running a NULL handle does nothing. */
+    sl_simcmd (*find_command)(void *ctx, const char *name);
+    void (*command_once)(void *ctx, sl_simcmd cmd);
 } sl_sim_io;
 
 #endif /* SL_SIM_IO_H */
