@@ -36,6 +36,16 @@ struct sl_adapter {
                        double bag_weight_kg, int final);
     /* Optional: called every tick with real seconds. */
     void (*update)(sl_adapter *ad, double dt);
+    /*
+     * Optional: 1 if the aircraft's load was changed outside smartLoad
+     * (docs/SPEC.md, 7.7) since the adapter's last write, with the new load
+     * in out (known: smartLoad's current load). Fuel is only compared while
+     * smartLoad fuels (fuel_active), as engines and APU burn fuel.
+     */
+    int (*external_change)(sl_adapter *ad, const sl_layout *layout,
+                           const sl_load *known, double pax_weight_kg,
+                           double bag_weight_kg, int fuel_active,
+                           sl_load *out);
     /* Shows chocks / GPU in the aircraft. 0 = done, -1 = not supported. */
     int (*set_chocks)(sl_adapter *ad, int on);
     int (*set_gpu)(sl_adapter *ad, int on);

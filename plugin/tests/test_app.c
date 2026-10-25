@@ -45,7 +45,8 @@ static cJSON *request(test_client *c, sl_app *app, const char *json)
     int i;
 
     client_send(c, json);
-    for (i = 0; i < 50; i++) {
+    /* state pushes queued during long ticks come first */
+    for (i = 0; i < 1000; i++) {
         cJSON *msg = client_recv(c, app, NULL);
         const char *type;
         if (msg == NULL) {
@@ -761,6 +762,80 @@ static void test_doors_and_distribution(void)
     sl_app_destroy(app);
 }
 
+#define FIXED_REF "sim/flightmodel/weight/m_fixed"
+
+static void test_external_changes(void)
+{
+    sl_sim_mock mock;
+    sl_sim_io sim;
+    sl_config cfg;
+    sl_app *app;
+    test_client c;
+    cJSON *msg;
+    sl_status st;
+
+    /* Generic, idle: 500 kg put in with X-Plane's W&B dialog. */
+    app = make_app(&mock);
+    connect_and_greet(&c, app);
+    sl_sim_mock_set(&mock, FIXED_REF, 0, 500.0f);
+    tick(app, &mock, 3.0);
+    msg = get_state(&c, app);
+    CHECK(num_at(msg, "current.cargo_kg") == 500.0);
+    CHECK(strcmp(payload_str(msg, "state"), "IDLE") == 0);
+    cJSON_Delete(msg);
+
+    /* Generic, boarding: someone removes the payload -> paused, all of it
+     * counted as freight (0 kg). */
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_loadsheet\",\"id\":1,\"payload\":"
+                         "{\"pax\":100,\"block_fuel_kg\":3000}}\n")));
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_time_factor\",\"id\":2,"
+                         "\"payload\":{\"factor\":10}}\n")));
+    CHECK(is_ack(request(&c, app, "{\"type\":\"start\",\"id\":3}\n")));
+    tick(app, &mock, 50.0);
+    sl_app_status(app, &st);
+    CHECK(st.pax_on_board > 0 && st.state == SL_STATE_LOADING);
+    sl_sim_mock_set(&mock, FIXED_REF, 0, 0.0f);
+    tick(app, &mock, 3.0);
+    sl_app_status(app, &st);
+    CHECK(st.state == SL_STATE_PAUSED && st.pax_on_board == 0);
+    /* No fight: the next ticks leave the aircraft alone. */
+    tick(app, &mock, 5.0);
+    CHECK(sl_sim_mock_get(&mock, FIXED_REF, 0) == 0.0f);
+    close(c.fd);
+    sl_app_destroy(app);
+
+    /* ToLiss: ISCS sets 50 pax during boarding. */
+    sim = make_toliss(&mock);
+    sl_config_defaults(&cfg);
+    cfg.port = 0;
+    app = sl_app_create(&cfg, &sim, NULL);
+    connect_and_greet(&c, app);
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_loadsheet\",\"id\":1,\"payload\":"
+                         "{\"pax\":100,\"block_fuel_kg\":4500}}\n")));
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_time_factor\",\"id\":2,"
+                         "\"payload\":{\"factor\":10}}\n")));
+    CHECK(is_ack(request(&c, app, "{\"type\":\"start\",\"id\":3}\n")));
+    tick(app, &mock, 50.0);
+    sl_app_status(app, &st);
+    CHECK(st.pax_on_board > 0 && st.state == SL_STATE_LOADING);
+    sl_sim_mock_set(&mock, "AirbusFBW/NoPax", 0, 50.0f);
+    tick(app, &mock, 1.0);
+    sl_app_status(app, &st);
+    CHECK(st.state == SL_STATE_PAUSED && st.pax_on_board == 50);
+    tick(app, &mock, 5.0);
+    CHECK(sl_sim_mock_get(&mock, "AirbusFBW/NoPax", 0) == 50.0f);
+    /* Resume: smartLoad boards the rest from there. */
+    CHECK(is_ack(request(&c, app, "{\"type\":\"resume\",\"id\":4}\n")));
+    CHECK(is_ack(request(&c, app, "{\"type\":\"instant\",\"id\":5}\n")));
+    CHECK(sl_sim_mock_get(&mock, "AirbusFBW/NoPax", 0) == 100.0f);
+    close(c.fd);
+    sl_app_destroy(app);
+}
+
 /* The exported skeleton is a valid profile that matches the aircraft. */
 static void test_export(void)
 {
@@ -799,6 +874,7 @@ static void test_export(void)
 void test_app(void)
 {
     test_export();
+    test_external_changes();
     test_doors_and_distribution();
     test_toliss();
     test_deferred_setup();

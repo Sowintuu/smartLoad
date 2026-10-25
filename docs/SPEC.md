@@ -466,6 +466,22 @@ smartLoad detects the difference (beyond a tolerance), pauses its operations,
 takes the new values as "current load" and informs the UI. It never fights
 another tool.
 
+Implementation (M5):
+- Each adapter compares what the aircraft shows with what it last wrote
+  (at setup: what the aircraft showed). Generic: `m_fixed` ± 1 kg, and the
+  fuel total ± 10 kg only while smartLoad fuels (engines and APU burn
+  fuel). ToLiss: `NoPax`, `FwdCargo`, `AftCargo` at any time (catches ISCS
+  edits before "Apply"), `m_fixed` and fuel 2 s after smartLoad's last
+  apply (they follow `SetWeightAndCG`).
+- New load: ToLiss knows pax and cargo; generic only a total – pax and
+  bags stay, the rest is freight; below pax + bags all counts as freight.
+- Running operations pause (state `PAUSED`, warning event
+  `EXTERNAL_CHANGE` "Load changed outside smartLoad (+x kg): loading
+  paused, new load taken over"); otherwise info event. A pending ToLiss
+  apply is dropped. "Resume" continues from the new load. If the new load
+  equals smartLoad's (e.g. ISCS "Apply" of values already taken over),
+  nothing is reported.
+
 ### 7.8 Default timing
 
 Values implemented in M1 (all simulated time, i.e. divided by the time

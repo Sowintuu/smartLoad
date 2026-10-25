@@ -25,6 +25,10 @@
 #define DEFAULT_APPLY_INTERVAL_S 2.0
 #define DEFAULT_EXT_PWR_INDEX 3
 #define ELEC_OHP_SIZE 64
+/* External changes: settle time after an apply, tolerances. */
+#define EXTERNAL_SETTLE_S 2.0
+#define EXTERNAL_KG 1.0
+#define EXTERNAL_FUEL_KG 10.0
 
 typedef struct toliss_refs {
     sl_adapter *generic;
@@ -53,6 +57,12 @@ typedef struct toliss_refs {
     float fwd_kg;
     float aft_kg;
     float fob_kg;
+    /* values the aircraft shows (last applied or taken over) */
+    float shown_pax;
+    float shown_fwd_kg;
+    float shown_aft_kg;
+    double shown_fuel_kg;
+    double shown_fixed_kg;  /* m_fixed */
 } toliss_refs;
 
 static toliss_refs g_refs;
@@ -93,6 +103,44 @@ static sl_dataref find(const sl_sim_io *sim, const char *name, int required)
         }
     }
     return ref;
+}
+
+static double tank_sum(sl_adapter *ad, const sl_layout *layout)
+{
+    toliss_refs *r = ad->priv;
+    double fuel[SL_MAX_TANKS] = {0};
+    double fixed = 0.0;
+    double sum = 0.0;
+    int i;
+
+    r->generic->read_load(r->generic, layout, fuel, &fixed);
+    for (i = 0; i < layout->n_tanks; i++) {
+        sum += fuel[i];
+    }
+    return sum;
+}
+
+static double fixed_mass(sl_adapter *ad, const sl_layout *layout)
+{
+    toliss_refs *r = ad->priv;
+    double fuel[SL_MAX_TANKS] = {0};
+    double fixed = 0.0;
+
+    r->generic->read_load(r->generic, layout, fuel, &fixed);
+    return fixed;
+}
+
+/* The aircraft's current loading values become the reference. */
+static void remember_shown(sl_adapter *ad, const sl_layout *layout)
+{
+    const sl_sim_io *sim = ad->sim;
+    toliss_refs *r = ad->priv;
+
+    r->shown_pax = sim->get_f(sim->ctx, r->no_pax);
+    r->shown_fwd_kg = sim->get_f(sim->ctx, r->fwd_cargo);
+    r->shown_aft_kg = sim->get_f(sim->ctx, r->aft_cargo);
+    r->shown_fuel_kg = tank_sum(ad, layout);
+    r->shown_fixed_kg = fixed_mass(ad, layout);
 }
 
 static int toliss_init(sl_adapter *ad, sl_layout *layout)
@@ -161,6 +209,8 @@ static int toliss_init(sl_adapter *ad, sl_layout *layout)
              + sim->get_f(sim->ctx, r->aft_cargo);
     r->base_fixed_kg = fixed > loaded ? fixed - loaded : 0.0;
     layout->oew_kg += r->base_fixed_kg;
+    remember_shown(ad, layout);
+    r->since_apply = 0.0;
     SL_INFO("toliss: DOW %.0f kg (incl. %.0f kg crew/catering), "
             "apply every %.1f s, EXT PWR switch index %d",
             layout->oew_kg, r->base_fixed_kg, r->apply_interval_s,
@@ -234,6 +284,62 @@ static void apply_now(sl_adapter *ad)
     sim->command_once(sim->ctx, r->apply);
     r->pending = 0;
     r->since_apply = 0.0;
+    r->shown_pax = r->pax;
+    r->shown_fwd_kg = r->fwd_kg;
+    r->shown_aft_kg = r->aft_kg;
+    r->shown_fuel_kg = r->fob_kg;
+    r->shown_fixed_kg = r->base_fixed_kg + r->pax * TOLISS_PAX_KG
+                        + r->fwd_kg + r->aft_kg;
+}
+
+/*
+ * The ISCS (or another tool) changed the loading values, or applied other
+ * weights, or fuelled. Not compared right after smartLoad's own apply.
+ */
+static int toliss_external_change(sl_adapter *ad, const sl_layout *layout,
+                                  const sl_load *known, double pax_weight_kg,
+                                  double bag_weight_kg, int fuel_active,
+                                  sl_load *out)
+{
+    const sl_sim_io *sim = ad->sim;
+    toliss_refs *r = ad->priv;
+    double fixed = 0.0;
+    double fuel[SL_MAX_TANKS] = {0};
+    int changed;
+    int i;
+
+    (void)pax_weight_kg;
+    (void)bag_weight_kg;
+    r->generic->read_load(r->generic, layout, fuel, &fixed);
+    /* The loading values only change by an apply or by someone else. */
+    changed =
+        fabs(sim->get_f(sim->ctx, r->no_pax) - r->shown_pax) > 0.5
+        || fabs(sim->get_f(sim->ctx, r->fwd_cargo) - r->shown_fwd_kg)
+               > EXTERNAL_KG
+        || fabs(sim->get_f(sim->ctx, r->aft_cargo) - r->shown_aft_kg)
+               > EXTERNAL_KG;
+    /* Weights and fuel follow an apply possibly a frame later. */
+    if (!changed && r->since_apply >= EXTERNAL_SETTLE_S) {
+        changed = fabs(fixed - r->shown_fixed_kg) > EXTERNAL_KG
+                  || (fuel_active
+                      && fabs(tank_sum(ad, layout) - r->shown_fuel_kg)
+                             > EXTERNAL_FUEL_KG);
+    }
+    if (!changed) {
+        return 0;
+    }
+    *out = *known;
+    memset(out->pax, 0, sizeof(out->pax));
+    memset(out->bags, 0, sizeof(out->bags));
+    memset(out->cargo_kg, 0, sizeof(out->cargo_kg));
+    toliss_read_payload(ad, layout, out);
+    for (i = 0; i < layout->n_tanks; i++) {
+        out->fuel_kg[i] = fuel[i];
+    }
+    /* Ours is outdated: never apply it over the new values. */
+    r->pending = 0;
+    remember_shown(ad, layout);
+    return 1;
 }
 
 static void toliss_write_load(sl_adapter *ad, const sl_layout *layout,
@@ -412,6 +518,7 @@ sl_adapter *sl_adapter_toliss(const sl_sim_io *sim, const sl_profile *profile)
     g_adapter.read_payload = toliss_read_payload;
     g_adapter.write_load = toliss_write_load;
     g_adapter.update = toliss_update;
+    g_adapter.external_change = toliss_external_change;
     g_adapter.set_chocks = toliss_set_chocks;
     g_adapter.set_gpu = toliss_set_gpu;
     g_adapter.chocks_state = toliss_chocks_state;

@@ -1533,6 +1533,39 @@ static void update_ground(sl_app *app, double dt, int paused)
     write_ground(app);
 }
 
+/* Load changes by the ISCS, the W&B dialog etc. (docs/SPEC.md, 7.7). */
+static void check_external(sl_app *app)
+{
+    sl_engine *e = &app->turn.engine;
+    sl_op_status fuel = e->ops[SL_OP_FUEL].status;
+    sl_load load;
+    double before;
+    double after;
+
+    if (app->adapter->external_change == NULL
+        || !app->adapter->external_change(
+            app->adapter, &app->layout, &e->current, e->pax_weight_kg,
+            e->bag_weight_kg, fuel == SL_OP_SETUP || fuel == SL_OP_RUNNING,
+            &load)) {
+        return;
+    }
+    before = sl_load_payload(&e->current, &app->layout, e->pax_weight_kg,
+                             e->bag_weight_kg)
+             + sl_load_fuel(&e->current, &app->layout);
+    after = sl_load_payload(&load, &app->layout, e->pax_weight_kg,
+                            e->bag_weight_kg)
+            + sl_load_fuel(&load, &app->layout);
+    if (fabs(after - before) < 1.0
+        && sl_load_pax(&load, &app->layout)
+               == sl_load_pax(&e->current, &app->layout)) {
+        /* Same load, only shown differently (e.g. ISCS "apply" of values
+         * already taken over): nothing to report. */
+        e->current = load;
+        return;
+    }
+    sl_turn_external_change(&app->turn, &load, after - before);
+}
+
 /* ---- doors (docs/SPEC.md, 7.9) ------------------------------------------ */
 
 static int doors_controlled(const sl_app *app)
@@ -1707,6 +1740,7 @@ static void update_sim(sl_app *app, double dt)
     app->adapter->read_phase(app->adapter, &app->phase);
     app->adapter->read_load(app->adapter, &app->layout, fuel, &payload);
     sl_turn_sync_fuel(&app->turn, fuel);
+    check_external(app);
     read_doors(app);
     sl_turn_tick(&app->turn, dt, &app->phase, paused);
     update_ground(app, dt, paused);

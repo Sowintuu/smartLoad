@@ -98,6 +98,14 @@ int sl_turn_paused(const sl_turn *t);
 
 const char *sl_state_name(sl_state state);
 
+/*
+ * The aircraft's load was changed outside smartLoad (docs/SPEC.md, 7.7):
+ * running operations pause, the new load becomes the current load.
+ * delta_kg (payload + fuel difference) is only for the message.
+ */
+void sl_turn_external_change(sl_turn *t, const sl_load *load,
+                             double delta_kg);
+
 /* Door state for the next ticks (only the door fields of in are used). */
 void sl_turn_set_doors(sl_turn *t, const sl_engine_inputs *in);
 

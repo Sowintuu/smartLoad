@@ -26,6 +26,10 @@
 /* Brake accumulator ratio from which a hydraulic parking brake holds
  * (cold & dark Laminar A330: 0, with hydraulics: 1). */
 #define BRAKE_PRESSURE_MIN 0.5f
+/* External changes: tolerances. Writes act at once and the check runs
+ * before the next write, so no settle time is needed. */
+#define EXTERNAL_PAYLOAD_KG 1.0
+#define EXTERNAL_FUEL_KG 10.0
 /* Tanks closer than this to the centre line count as centre tanks. */
 #define CENTER_TANK_X_M 0.5
 
@@ -54,6 +58,9 @@ typedef struct generic_refs {
     sl_simcmd chocks_off;
     sl_simcmd gpu_request;  /* toggles the request */
     int gpu_want;           /* GPU state last asked for, -1 none yet */
+    double shown_payload;   /* m_fixed as last written / taken over */
+    double shown_fuel;      /* fuel total as last written / taken over */
+
     int gpu_requested;      /* smartLoad's request is active in X-Plane */
 } generic_refs;
 
@@ -152,6 +159,20 @@ static void make_names_unique(sl_layout *layout)
     }
 }
 
+static double sum_fuel(const sl_sim_io *sim, const generic_refs *r,
+                       const sl_layout *layout)
+{
+    float fuel[XP_TANKS] = {0};
+    double sum = 0.0;
+    int i;
+
+    sim->get_vf(sim->ctx, r->m_fuel, fuel, 0, XP_TANKS);
+    for (i = 0; i < layout->n_tanks; i++) {
+        sum += fuel[layout->tanks[i].index];
+    }
+    return sum;
+}
+
 static int generic_init(sl_adapter *ad, sl_layout *layout)
 {
     const sl_sim_io *sim = ad->sim;
@@ -239,6 +260,9 @@ static int generic_init(sl_adapter *ad, sl_layout *layout)
         SL_ERROR("generic: weight datarefs missing, cannot load aircraft");
         return -1;
     }
+    /* What the aircraft shows now is the starting point. */
+    r->shown_payload = sim->get_f(sim->ctx, r->m_fixed);
+    r->shown_fuel = sum_fuel(sim, r, layout);
     return 0;
 }
 
@@ -307,6 +331,73 @@ static void generic_write_load(sl_adapter *ad, const sl_layout *layout,
     }
     sim->set_vf(sim->ctx, r->m_fuel, fuel, 0, XP_TANKS);
     sim->set_f(sim->ctx, r->m_fixed, (float)payload_kg);
+    r->shown_payload = payload_kg;
+    r->shown_fuel = sl_load_fuel(load, layout);
+}
+
+/*
+ * Only a total is known: pax and bags stay, the rest is freight; if the
+ * payload is below pax and bags, everything counts as freight (as when an
+ * aircraft is loaded with unknown payload).
+ */
+static void payload_to_load(const sl_layout *layout, const sl_load *known,
+                            double payload, double pax_weight_kg,
+                            double bag_weight_kg, sl_load *out)
+{
+    double pax_bags = sl_load_pax(known, layout) * pax_weight_kg
+                      + sl_load_bags(known, layout) * bag_weight_kg;
+    double freight = sl_load_cargo(known, layout);
+    int i;
+
+    if (payload + 0.5 < pax_bags) {
+        memset(out->pax, 0, sizeof(out->pax));
+        memset(out->bags, 0, sizeof(out->bags));
+        memset(out->cargo_kg, 0, sizeof(out->cargo_kg));
+        out->cargo_kg[0] = payload;
+        return;
+    }
+    for (i = 0; i < layout->n_holds; i++) {
+        /* keep the split over the holds */
+        out->cargo_kg[i] = freight > 0.0
+                               ? known->cargo_kg[i] / freight
+                                     * (payload - pax_bags)
+                               : (i == 0 ? payload - pax_bags : 0.0);
+    }
+}
+
+static int generic_external_change(sl_adapter *ad, const sl_layout *layout,
+                                   const sl_load *known,
+                                   double pax_weight_kg,
+                                   double bag_weight_kg, int fuel_active,
+                                   sl_load *out)
+{
+    const sl_sim_io *sim = ad->sim;
+    generic_refs *r = ad->priv;
+    double payload = sim->get_f(sim->ctx, r->m_fixed);
+    double fuel = sum_fuel(sim, r, layout);
+    int payload_changed;
+    int fuel_changed;
+    float tanks[XP_TANKS] = {0};
+    int i;
+
+    payload_changed = fabs(payload - r->shown_payload) > EXTERNAL_PAYLOAD_KG;
+    fuel_changed = fuel_active
+                   && fabs(fuel - r->shown_fuel) > EXTERNAL_FUEL_KG;
+    if (!payload_changed && !fuel_changed) {
+        return 0;
+    }
+    *out = *known;
+    if (payload_changed) {
+        payload_to_load(layout, known, payload, pax_weight_kg, bag_weight_kg,
+                        out);
+    }
+    sim->get_vf(sim->ctx, r->m_fuel, tanks, 0, XP_TANKS);
+    for (i = 0; i < layout->n_tanks; i++) {
+        out->fuel_kg[i] = tanks[layout->tanks[i].index];
+    }
+    r->shown_payload = payload;
+    r->shown_fuel = fuel;
+    return 1;
 }
 
 static int generic_set_chocks(sl_adapter *ad, int on)
@@ -418,6 +509,7 @@ sl_adapter *sl_adapter_generic(const sl_sim_io *sim)
     g_adapter.write_load = generic_write_load;
     g_adapter.read_payload = NULL;
     g_adapter.update = NULL;
+    g_adapter.external_change = generic_external_change;
     g_adapter.set_chocks = generic_set_chocks;
     g_adapter.set_gpu = generic_set_gpu;
     g_adapter.chocks_state = generic_chocks_state;

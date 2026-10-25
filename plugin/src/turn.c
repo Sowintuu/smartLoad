@@ -484,6 +484,26 @@ static void update_phase(sl_turn *t, double dt, const sl_phase *phase)
     }
 }
 
+void sl_turn_external_change(sl_turn *t, const sl_load *load,
+                             double delta_kg)
+{
+    int running = sl_engine_busy(&t->engine) && !t->engine.paused;
+
+    sl_engine_set_current(&t->engine, load);
+    t->engine.load_changed = 0; /* it is the aircraft's own load */
+    if (running) {
+        sl_turn_pause(t);
+        emit(t, SL_LOG_WARN, "EXTERNAL_CHANGE",
+             "Load changed outside smartLoad (%+.0f kg): loading paused, "
+             "new load taken over",
+             delta_kg);
+    } else {
+        emit(t, SL_LOG_INFO, "EXTERNAL_CHANGE",
+             "Load changed outside smartLoad (%+.0f kg): taken over",
+             delta_kg);
+    }
+}
+
 void sl_turn_set_doors(sl_turn *t, const sl_engine_inputs *in)
 {
     t->doors.pax_door_factor = in->pax_door_factor;
