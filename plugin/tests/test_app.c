@@ -306,8 +306,75 @@ static void test_real_time_and_options(void)
     sl_app_destroy(app);
 }
 
+static void test_limits_and_plan(void)
+{
+    sl_sim_mock mock;
+    sl_app *app = make_app(&mock);
+    test_client c;
+    cJSON *msg;
+    const cJSON *exceeded;
+
+    connect_and_greet(&c, app);
+    CHECK(error_code_is(
+        request(&c, app,
+                "{\"type\":\"set_loadsheet\",\"id\":1,\"payload\":{"
+                "\"pax\":10,\"block_fuel_kg\":1000,"
+                "\"fuel\":{\"taxi_kg\":500,\"trip_kg\":600}}}\n"),
+        "bad_value"));
+    CHECK(error_code_is(
+        request(&c, app,
+                "{\"type\":\"set_loadsheet\",\"id\":2,\"payload\":{"
+                "\"pax\":10,\"block_fuel_kg\":1000,\"plan\":[1]}}\n"),
+        "bad_value"));
+
+    /* 105 x 100 kg pax, MZFW 50 t is exceeded (OEW 40.8 t + 10.5 t). */
+    CHECK(is_ack(request(
+        &c, app,
+        "{\"type\":\"set_loadsheet\",\"id\":3,\"payload\":{"
+        "\"source\":\"simbrief\",\"pax\":105,\"pax_weight_kg\":100,"
+        "\"bags\":{\"count\":0},\"block_fuel_kg\":5505,"
+        "\"fuel\":{\"taxi_kg\":200,\"trip_kg\":2619},"
+        "\"limits\":{\"mzfw_kg\":50000,\"mtow_kg\":65119,"
+        "\"mlw_kg\":62500,\"max_pax\":126},"
+        "\"flight\":{\"callsign\":\"DLH2061\",\"registration\":\"D-AXXX\"},"
+        "\"plan\":{\"zfw_kg\":51323}}}\n")));
+    msg = get_state(&c, app);
+    CHECK(num_at(msg, "target_weights.zfw_kg") == 40800.0 + 10500.0);
+    CHECK(num_at(msg, "target_weights.tow_kg")
+          == 40800.0 + 10500.0 + 5505.0 - 200.0);
+    CHECK(num_at(msg, "target_weights.law_kg")
+          == 40800.0 + 10500.0 + 5505.0 - 200.0 - 2619.0);
+    CHECK(num_at(msg, "limits.mzfw_kg") == 50000.0);
+    CHECK(num_at(msg, "limits.mtow_kg") == 65119.0);
+    CHECK(num_at(msg, "limits.seats") == 126.0);
+    exceeded = cJSON_GetObjectItemCaseSensitive(
+        cJSON_GetObjectItemCaseSensitive(payload(msg), "limits"), "exceeded");
+    CHECK(cJSON_GetArraySize(exceeded) == 1
+          && strcmp(cJSON_GetArrayItem(exceeded, 0)->valuestring, "MZFW")
+                 == 0);
+    CHECK(num_at(msg, "loadsheet.plan.zfw_kg") == 51323.0);
+    CHECK(num_at(msg, "loadsheet.fuel.trip_kg") == 2619.0);
+    CHECK(num_at(msg, "loadsheet.limits.max_pax") == 126.0);
+    cJSON_Delete(msg);
+
+    /* Warn only by default; with the option, start is refused. */
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_options\",\"id\":4,\"payload\":"
+                         "{\"loading\":{\"block_above_limits\":true}}}\n")));
+    CHECK(error_code_is(request(&c, app, "{\"type\":\"start\",\"id\":5}\n"),
+                        "limit_exceeded"));
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_options\",\"id\":6,\"payload\":"
+                         "{\"loading\":{\"block_above_limits\":false}}}\n")));
+    CHECK(is_ack(request(&c, app, "{\"type\":\"start\",\"id\":7}\n")));
+
+    close(c.fd);
+    sl_app_destroy(app);
+}
+
 void test_app(void)
 {
+    test_limits_and_plan();
     test_aircraft_setup();
     test_load_and_unload();
     test_real_time_and_options();

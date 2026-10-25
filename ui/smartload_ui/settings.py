@@ -23,6 +23,9 @@ class Settings:
     detail_level: str = "simple"
     always_on_top: bool = False
     window_geometry: str = ""
+    use_simbrief_weights: bool = True
+    split_simbrief_bags: bool = True
+    show_loadsheet_on_complete: bool = True
 
 
 def config_dir():

@@ -33,6 +33,7 @@ typedef struct sl_turn_options {
     sl_engine_options engine;
     double arrival_debounce_s;
     int continue_when_paused;  /* keep loading while the sim is paused */
+    int block_above_limits;    /* refuse start if the target exceeds limits */
 } sl_turn_options;
 
 typedef struct sl_turn {
@@ -65,7 +66,7 @@ void sl_turn_reset(sl_turn *t, const sl_load *current,
 /*
  * Commands. Return NULL on success or an error code ("no_loadsheet",
  * "not_on_ground", "aircraft_departed", "busy_unloading",
- * "nothing_to_unload", "invalid_state").
+ * "nothing_to_unload", "invalid_state", "limit_exceeded").
  */
 const char *sl_turn_set_loadsheet(sl_turn *t, const sl_loadsheet *sheet);
 const char *sl_turn_start(sl_turn *t, int mask, const sl_phase *phase);
@@ -83,6 +84,13 @@ void sl_turn_sync_fuel(sl_turn *t, const double *fuel_kg);
 /* Advances by dt real seconds. */
 void sl_turn_tick(sl_turn *t, double dt, const sl_phase *phase,
                   int sim_paused);
+
+/* Effective limits for the current loadsheet. */
+void sl_turn_limits(const sl_turn *t, sl_limits *out);
+/* Weights of the current (target = 0) or target (target = 1) load. */
+void sl_turn_weights(const sl_turn *t, int target, sl_weights *out);
+/* SL_LIMIT_* bits exceeded by the target load. */
+int sl_turn_target_exceeded(const sl_turn *t);
 
 /* 1 while the engine is paused by the user. */
 int sl_turn_paused(const sl_turn *t);

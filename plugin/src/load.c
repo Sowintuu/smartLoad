@@ -88,6 +88,69 @@ double sl_layout_fuel_capacity(const sl_layout *layout)
     return sum;
 }
 
+/* Smaller of two limits; 0 means unknown. */
+static double min_known(double a, double b)
+{
+    if (a <= 0.0) {
+        return b > 0.0 ? b : 0.0;
+    }
+    if (b <= 0.0) {
+        return a;
+    }
+    return a < b ? a : b;
+}
+
+void sl_limits_effective(const sl_layout *layout, const sl_loadsheet *sheet,
+                         sl_limits *out)
+{
+    int seats = sl_layout_seats(layout);
+
+    out->mzfw_kg = layout->mzfw_kg;
+    out->mtow_kg = layout->mtow_kg;
+    out->mlw_kg = 0.0;
+    out->fuel_capacity_kg = sl_layout_fuel_capacity(layout);
+    out->seats = seats;
+    if (sheet != NULL) {
+        out->mzfw_kg = min_known(out->mzfw_kg, sheet->mzfw_kg);
+        out->mtow_kg = min_known(out->mtow_kg, sheet->mtow_kg);
+        out->mlw_kg = min_known(out->mlw_kg, sheet->mlw_kg);
+        out->seats = (int)min_known(seats, sheet->max_pax);
+    }
+}
+
+void sl_weights_compute(const sl_load *load, const sl_layout *layout,
+                        double pax_weight_kg, double bag_weight_kg,
+                        const sl_loadsheet *sheet, sl_weights *out)
+{
+    out->oew = layout->oew_kg;
+    out->payload =
+        sl_load_payload(load, layout, pax_weight_kg, bag_weight_kg);
+    out->zfw = out->oew + out->payload;
+    out->fuel = sl_load_fuel(load, layout);
+    out->ramp = out->zfw + out->fuel;
+    out->tow = out->ramp - (sheet != NULL ? sheet->taxi_fuel_kg : 0.0);
+    out->law = out->tow - (sheet != NULL ? sheet->trip_fuel_kg : 0.0);
+}
+
+int sl_limits_exceeded(const sl_weights *w, int pax, const sl_limits *lim)
+{
+    int bits = 0;
+
+    if (lim->mzfw_kg > 0.0 && w->zfw > lim->mzfw_kg + 0.5) {
+        bits |= SL_LIMIT_MZFW;
+    }
+    if (lim->mtow_kg > 0.0 && w->tow > lim->mtow_kg + 0.5) {
+        bits |= SL_LIMIT_MTOW;
+    }
+    if (lim->mlw_kg > 0.0 && w->law > lim->mlw_kg + 0.5) {
+        bits |= SL_LIMIT_MLW;
+    }
+    if (lim->seats > 0 && pax > lim->seats) {
+        bits |= SL_LIMIT_SEATS;
+    }
+    return bits;
+}
+
 void sl_split_int(int total, const double *weights, int n, int *out)
 {
     double sum = 0.0;

@@ -7,13 +7,17 @@ from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import (
     QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-    QMainWindow, QPlainTextEdit, QSpinBox, QVBoxLayout, QWidget,
+    QMainWindow, QPlainTextEdit, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from smartload_ui import display
 from smartload_ui import settings as settings_mod
 from smartload_ui.connection import ConnectionState, PluginConnection
-from smartload_ui.views.simple import SimpleView
+from smartload_ui.dialogs import LoadsheetDialog
+from smartload_ui.loadsheet_text import build_loadsheet
+from smartload_ui.views.details import DetailsView
+from smartload_ui.views.load import LoadView
+from smartload_ui.views.options import OptionsView
 
 log = logging.getLogger(__name__)
 
@@ -27,6 +31,8 @@ STATUS_COLORS = {
 }
 
 LOG_COLORS = {"warning": "#d35400", "error": "#c0392b"}
+
+DETAIL_LEVELS = (("simple", "&Simple"), ("standard", "S&tandard"))
 
 
 class ConnectionDialog(QDialog):
@@ -53,7 +59,11 @@ class MainWindow(QMainWindow):
     def __init__(self, settings, parent=None):
         super().__init__(parent)
         self.settings = settings
+        if settings.detail_level not in dict(DETAIL_LEVELS):
+            settings.detail_level = "simple"
         self.aircraft = {}
+        self.state = {}
+        self.loadsheet_dialog = None
         self.connection = PluginConnection(self)
         self.connection.state_changed.connect(self._on_state_changed)
         self.connection.message_received.connect(self._on_message)
@@ -83,6 +93,17 @@ class MainWindow(QMainWindow):
         file_menu.addAction(quit_action)
 
         view_menu = self.menuBar().addMenu("&View")
+        level_menu = view_menu.addMenu("&Detail level")
+        group = QActionGroup(self)
+        self.level_actions = {}
+        for level, title in DETAIL_LEVELS:
+            action = QAction(title, self, checkable=True)
+            action.setChecked(level == self.settings.detail_level)
+            action.triggered.connect(
+                lambda checked, lv=level: self.set_detail_level(lv))
+            group.addAction(action)
+            level_menu.addAction(action)
+            self.level_actions[level] = action
         units_menu = view_menu.addMenu("&Units")
         group = QActionGroup(self)
         self.unit_actions = {}
@@ -99,6 +120,11 @@ class MainWindow(QMainWindow):
         self.on_top_action.setChecked(self.settings.always_on_top)
         self.on_top_action.toggled.connect(self._apply_always_on_top)
         view_menu.addAction(self.on_top_action)
+        view_menu.addSeparator()
+        loadsheet_action = QAction("&Loadsheet...", self)
+        loadsheet_action.setShortcut("Ctrl+L")
+        loadsheet_action.triggered.connect(self.show_loadsheet)
+        view_menu.addAction(loadsheet_action)
 
     def _build_ui(self):
         central = QWidget()
@@ -118,9 +144,27 @@ class MainWindow(QMainWindow):
 
         if self.settings.units not in display.UNITS:
             self.settings.units = "kg"
-        self.view = SimpleView(self.connection, self.settings)
+        content = QWidget()
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        self.view = LoadView(self.connection, self.settings)
         self.view.log_message.connect(self.add_log)
-        layout.addWidget(self.view)
+        self.view.show_loadsheet.connect(self.show_loadsheet)
+        content_layout.addWidget(self.view)
+        self.details = DetailsView(self.settings)
+        content_layout.addWidget(self.details)
+        self.options_view = OptionsView(self.connection, self.settings)
+        self.options_view.log_message.connect(self.add_log)
+        self.options_view.ui_options_changed.connect(
+            lambda: settings_mod.save(self.settings))
+        content_layout.addWidget(self.options_view)
+        content_layout.addStretch(1)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QScrollArea.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setWidget(content)
+        layout.addWidget(self.scroll, 3)
 
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
@@ -129,7 +173,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.log_view, 1)
 
         self.setCentralWidget(central)
-        self.resize(440, 640)
+        self.resize(460, 760)
+        self._apply_detail_level()
 
     # ---- actions ----------------------------------------------------------
 
@@ -156,7 +201,37 @@ class MainWindow(QMainWindow):
 
     def _set_units(self, units):
         self.view.set_units(units)
+        self.details.update_state(self.state)
         settings_mod.save(self.settings)
+
+    def set_detail_level(self, level):
+        self.settings.detail_level = level
+        self.level_actions[level].setChecked(True)
+        self._apply_detail_level()
+        settings_mod.save(self.settings)
+        if level != "simple" and self.height() < 900:
+            # The window grows with the details, up to the screen size.
+            screen = self.screen().availableGeometry()
+            self.resize(self.width(), min(1000, screen.height() - 60))
+
+    def _apply_detail_level(self):
+        standard = self.settings.detail_level != "simple"
+        self.view.set_detail_level(self.settings.detail_level)
+        self.details.setVisible(standard)
+        self.options_view.setVisible(standard)
+
+    def loadsheet_text(self):
+        if not self.state.get("loadsheet"):
+            return "No loadsheet yet.\n"
+        return build_loadsheet(self.state, self.aircraft,
+                               self.settings.units)
+
+    def show_loadsheet(self):
+        if self.loadsheet_dialog is None:
+            self.loadsheet_dialog = LoadsheetDialog(self.loadsheet_text, self)
+        self.loadsheet_dialog.refresh()
+        self.loadsheet_dialog.show()
+        self.loadsheet_dialog.raise_()
 
     def _apply_always_on_top(self, enabled):
         self.settings.always_on_top = bool(enabled)
@@ -183,8 +258,11 @@ class MainWindow(QMainWindow):
             text = "Not connected"
         if state is not ConnectionState.CONNECTED:
             self.aircraft = {}
+            self.state = {}
             self.aircraft_label.setText("-")
             self.view.update_state({})
+            self.details.update_state({})
+            self.options_view.setEnabled(False)
         self.status_text.setText(text)
         self.status_dot.setStyleSheet(f"color: {STATUS_COLORS[state]};")
 
@@ -194,17 +272,35 @@ class MainWindow(QMainWindow):
         if msg_type == "aircraft":
             self._show_aircraft(payload)
         elif msg_type == "state":
+            self.state = payload
             self.view.update_state(payload)
+            self.details.update_state(payload)
+        elif msg_type == "options":
+            self.view.set_options(payload)
+            self.options_view.update_options(payload)
+            self.options_view.setEnabled(True)
         elif msg_type == "event":
             self.add_log(payload.get("message", ""),
                          payload.get("level", "info"))
+            if (payload.get("code") == "LOADING_COMPLETE"
+                    and self.settings.show_loadsheet_on_complete):
+                # The state with the final load follows right after.
+                self.connection.send("get_state",
+                                     on_reply=self._show_final_loadsheet)
         elif msg_type == "error" and "id" not in message:
             # Errors to requests are reported by whoever sent them.
             self.add_log(f"Plugin error: {payload.get('message', '')} "
                          f"({payload.get('code', '')})", "error")
 
+    def _show_final_loadsheet(self, message):
+        if message.get("type") == "state":
+            self.state = message["payload"]
+            self.show_loadsheet()
+
     def _show_aircraft(self, payload):
         self.aircraft = payload
+        self.view.set_aircraft(payload)
+        self.details.set_aircraft(payload)
         name = payload.get("description") or "Unknown aircraft"
         icao = payload.get("icao") or "?"
         adapter = payload.get("adapter", "none")

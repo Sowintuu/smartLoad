@@ -23,6 +23,9 @@
 #define SL_MAX_BAGS 2000
 #define SL_MAX_CARGO_KG 200000.0
 #define SL_MAX_FUEL_KG 500000.0
+#define SL_MAX_WEIGHT_KG 1000000.0
+/* Size limit for flight and plan info echoed back to the clients. */
+#define SL_MAX_INFO_JSON 4096
 
 typedef struct sl_app_client {
     int id;        /* 0 = slot unused */
@@ -43,6 +46,9 @@ struct sl_app {
     sl_layout layout;
     sl_turn turn;
     sl_phase phase;
+    /* "flight" and "plan" objects of the loadsheet, echoed in the state */
+    cJSON *sheet_flight;
+    cJSON *sheet_plan;
     sl_app_client clients[SL_NET_MAX_CLIENTS];
 };
 
@@ -249,11 +255,12 @@ static cJSON *load_json(const sl_load *load, const sl_layout *l)
     return o;
 }
 
-static cJSON *loadsheet_json(const sl_loadsheet *s)
+static cJSON *loadsheet_json(const sl_app *app, const sl_loadsheet *s)
 {
     cJSON *o = cJSON_CreateObject();
     cJSON *bags;
-    cJSON *flight;
+    cJSON *fuel;
+    cJSON *limits;
 
     cJSON_AddStringToObject(o, "source", s->source);
     cJSON_AddNumberToObject(o, "pax", s->pax);
@@ -263,10 +270,78 @@ static cJSON *loadsheet_json(const sl_loadsheet *s)
     add_kg(bags, "weight_kg", s->bag_weight_kg);
     add_kg(o, "cargo_kg", s->cargo_kg);
     add_kg(o, "block_fuel_kg", s->block_fuel_kg);
-    flight = cJSON_AddObjectToObject(o, "flight");
-    cJSON_AddStringToObject(flight, "callsign", s->callsign);
-    cJSON_AddStringToObject(flight, "origin", s->origin);
-    cJSON_AddStringToObject(flight, "destination", s->destination);
+    fuel = cJSON_AddObjectToObject(o, "fuel");
+    add_kg_or_null(fuel, "taxi_kg", s->taxi_fuel_kg);
+    add_kg_or_null(fuel, "trip_kg", s->trip_fuel_kg);
+    limits = cJSON_AddObjectToObject(o, "limits");
+    add_kg_or_null(limits, "mzfw_kg", s->mzfw_kg);
+    add_kg_or_null(limits, "mtow_kg", s->mtow_kg);
+    add_kg_or_null(limits, "mlw_kg", s->mlw_kg);
+    if (s->max_pax > 0) {
+        cJSON_AddNumberToObject(limits, "max_pax", s->max_pax);
+    } else {
+        cJSON_AddNullToObject(limits, "max_pax");
+    }
+    cJSON_AddItemToObject(o, "flight",
+                          app->sheet_flight != NULL
+                              ? cJSON_Duplicate(app->sheet_flight, 1)
+                              : cJSON_CreateObject());
+    cJSON_AddItemToObject(o, "plan",
+                          app->sheet_plan != NULL
+                              ? cJSON_Duplicate(app->sheet_plan, 1)
+                              : cJSON_CreateObject());
+    return o;
+}
+
+static cJSON *weights_json(const sl_weights *w, const sl_loadsheet *sheet)
+{
+    cJSON *o = cJSON_CreateObject();
+
+    add_kg_or_null(o, "oew_kg", w->oew);
+    add_kg(o, "payload_kg", w->payload);
+    add_kg(o, "zfw_kg", w->zfw);
+    add_kg(o, "fuel_kg", w->fuel);
+    add_kg(o, "total_kg", w->ramp);
+    if (sheet != NULL && sheet->taxi_fuel_kg > 0.0) {
+        add_kg(o, "tow_kg", w->tow);
+    } else {
+        cJSON_AddNullToObject(o, "tow_kg");
+    }
+    if (sheet != NULL && sheet->trip_fuel_kg > 0.0) {
+        add_kg(o, "law_kg", w->law);
+    } else {
+        cJSON_AddNullToObject(o, "law_kg");
+    }
+    return o;
+}
+
+static cJSON *limits_json(const sl_limits *lim, int exceeded)
+{
+    cJSON *o = cJSON_CreateObject();
+    cJSON *list;
+
+    add_kg_or_null(o, "mzfw_kg", lim->mzfw_kg);
+    add_kg_or_null(o, "mtow_kg", lim->mtow_kg);
+    add_kg_or_null(o, "mlw_kg", lim->mlw_kg);
+    add_kg(o, "fuel_capacity_kg", lim->fuel_capacity_kg);
+    if (lim->seats > 0) {
+        cJSON_AddNumberToObject(o, "seats", lim->seats);
+    } else {
+        cJSON_AddNullToObject(o, "seats");
+    }
+    list = cJSON_AddArrayToObject(o, "exceeded");
+    if (exceeded & SL_LIMIT_MZFW) {
+        cJSON_AddItemToArray(list, cJSON_CreateString("MZFW"));
+    }
+    if (exceeded & SL_LIMIT_MTOW) {
+        cJSON_AddItemToArray(list, cJSON_CreateString("MTOW"));
+    }
+    if (exceeded & SL_LIMIT_MLW) {
+        cJSON_AddItemToArray(list, cJSON_CreateString("MLW"));
+    }
+    if (exceeded & SL_LIMIT_SEATS) {
+        cJSON_AddItemToArray(list, cJSON_CreateString("SEATS"));
+    }
     return o;
 }
 
@@ -322,11 +397,12 @@ static cJSON *state_payload(const sl_app *app)
     const sl_engine *e = &t->engine;
     const sl_layout *l = &e->layout;
     cJSON *p = cJSON_CreateObject();
-    cJSON *w;
     cJSON *ph;
     double eta;
-    double payload;
-    double fuel;
+    sl_weights w;
+    sl_limits lim;
+    const sl_loadsheet *sheet =
+        t->has_sheet && !t->sheet_pending ? &t->sheet : NULL;
     int paused = app->sim.is_paused != NULL
                      ? app->sim.is_paused(app->sim.ctx)
                      : 0;
@@ -342,7 +418,8 @@ static cJSON *state_payload(const sl_app *app)
     cJSON_AddNumberToObject(p, "clients", sl_net_client_count(app->net));
 
     if (t->has_sheet) {
-        cJSON_AddItemToObject(p, "loadsheet", loadsheet_json(&t->sheet));
+        cJSON_AddItemToObject(p, "loadsheet",
+                              loadsheet_json(app, &t->sheet));
     } else {
         cJSON_AddNullToObject(p, "loadsheet");
     }
@@ -357,17 +434,13 @@ static cJSON *state_payload(const sl_app *app)
     cJSON_AddItemToObject(p, "current", load_json(&e->current, l));
     cJSON_AddItemToObject(p, "target", load_json(&e->target, l));
 
-    payload = sl_load_payload(&e->current, l, e->pax_weight_kg,
-                              e->bag_weight_kg);
-    fuel = sl_load_fuel(&e->current, l);
-    w = cJSON_AddObjectToObject(p, "weights");
-    add_kg_or_null(w, "oew_kg", l->oew_kg);
-    add_kg(w, "payload_kg", payload);
-    add_kg(w, "zfw_kg", l->oew_kg + payload);
-    add_kg(w, "fuel_kg", fuel);
-    add_kg(w, "total_kg", l->oew_kg + payload + fuel);
-    add_kg_or_null(w, "mzfw_kg", l->mzfw_kg);
-    add_kg_or_null(w, "mtow_kg", l->mtow_kg);
+    sl_turn_limits(t, &lim);
+    sl_turn_weights(t, 0, &w);
+    cJSON_AddItemToObject(p, "weights", weights_json(&w, sheet));
+    sl_turn_weights(t, 1, &w);
+    cJSON_AddItemToObject(p, "target_weights", weights_json(&w, sheet));
+    cJSON_AddItemToObject(p, "limits",
+                          limits_json(&lim, sl_turn_target_exceeded(t)));
 
     ph = cJSON_AddObjectToObject(p, "phase");
     cJSON_AddBoolToObject(ph, "on_ground", app->phase.on_ground);
@@ -539,6 +612,9 @@ static int parse_loadsheet(const sl_app *app, const cJSON *p,
 {
     const cJSON *bags = cJSON_GetObjectItemCaseSensitive(p, "bags");
     const cJSON *flight = cJSON_GetObjectItemCaseSensitive(p, "flight");
+    const cJSON *fuel_obj = cJSON_GetObjectItemCaseSensitive(p, "fuel");
+    const cJSON *limits = cJSON_GetObjectItemCaseSensitive(p, "limits");
+    double max_pax = 0.0;
     double pax = -1.0;
     double fuel = -1.0;
     double bag_count = -1.0;
@@ -581,6 +657,32 @@ static int parse_loadsheet(const sl_app *app, const cJSON *p,
             return -1;
         }
     }
+    if ((fuel_obj != NULL && !cJSON_IsNull(fuel_obj)
+         && (!cJSON_IsObject(fuel_obj)
+             || opt_number(fuel_obj, "taxi_kg", 0, 20000, &s->taxi_fuel_kg,
+                           err, err_size) != 0
+             || opt_number(fuel_obj, "trip_kg", 0, SL_MAX_FUEL_KG,
+                           &s->trip_fuel_kg, err, err_size) != 0))
+        || (limits != NULL && !cJSON_IsNull(limits)
+            && (!cJSON_IsObject(limits)
+                || opt_number(limits, "mzfw_kg", 0, SL_MAX_WEIGHT_KG,
+                              &s->mzfw_kg, err, err_size) != 0
+                || opt_number(limits, "mtow_kg", 0, SL_MAX_WEIGHT_KG,
+                              &s->mtow_kg, err, err_size) != 0
+                || opt_number(limits, "mlw_kg", 0, SL_MAX_WEIGHT_KG,
+                              &s->mlw_kg, err, err_size) != 0
+                || opt_number(limits, "max_pax", 0, SL_MAX_PAX, &max_pax,
+                              err, err_size) != 0))) {
+        if (err[0] == '\0') {
+            snprintf(err, err_size, "'fuel' and 'limits' must be objects");
+        }
+        return -1;
+    }
+    if (s->taxi_fuel_kg + s->trip_fuel_kg > fuel) {
+        snprintf(err, err_size, "taxi + trip fuel is more than block fuel");
+        return -1;
+    }
+    s->max_pax = (int)max_pax;
     s->pax = (int)pax;
     s->bags = bag_count >= 0.0
                   ? (int)bag_count
@@ -593,6 +695,54 @@ static int parse_loadsheet(const sl_app *app, const cJSON *p,
         opt_string(flight, "destination", s->destination,
                    sizeof(s->destination));
     }
+    return 0;
+}
+
+/* Copies an optional object if it is small enough. */
+static int copy_info(const cJSON *p, const char *key, cJSON **out, char *err,
+                     size_t err_size)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(p, key);
+    char *text;
+    size_t len;
+
+    *out = NULL;
+    if (item == NULL || cJSON_IsNull(item)) {
+        return 0;
+    }
+    if (!cJSON_IsObject(item)) {
+        snprintf(err, err_size, "'%s' must be an object", key);
+        return -1;
+    }
+    text = cJSON_PrintUnformatted(item);
+    len = text != NULL ? strlen(text) : 0;
+    cJSON_free(text);
+    if (len > SL_MAX_INFO_JSON) {
+        snprintf(err, err_size, "'%s' is too large", key);
+        return -1;
+    }
+    *out = cJSON_Duplicate(item, 1);
+    return 0;
+}
+
+/* Keeps the flight and plan info of a valid loadsheet. */
+static int store_sheet_info(sl_app *app, const cJSON *p, char *err,
+                            size_t err_size)
+{
+    cJSON *flight;
+    cJSON *plan;
+
+    if (copy_info(p, "flight", &flight, err, err_size) != 0) {
+        return -1;
+    }
+    if (copy_info(p, "plan", &plan, err, err_size) != 0) {
+        cJSON_Delete(flight);
+        return -1;
+    }
+    cJSON_Delete(app->sheet_flight);
+    cJSON_Delete(app->sheet_plan);
+    app->sheet_flight = flight;
+    app->sheet_plan = plan;
     return 0;
 }
 
@@ -643,6 +793,8 @@ static const char *turn_error_text(const char *code)
         {"busy_unloading", "Deboarding is in progress"},
         {"nothing_to_unload", "There is nothing to unload"},
         {"invalid_state", "Not possible in the current state"},
+        {"limit_exceeded",
+         "The planned load is above a weight limit (see warnings)"},
     };
     size_t i;
 
@@ -724,7 +876,8 @@ static void handle_command(sl_app *app, int client_id, const cJSON *req_id,
 
     if (strcmp(type, "set_loadsheet") == 0) {
         sl_loadsheet sheet;
-        if (parse_loadsheet(app, payload, &sheet, text, sizeof(text)) != 0) {
+        if (parse_loadsheet(app, payload, &sheet, text, sizeof(text)) != 0
+            || store_sheet_info(app, payload, text, sizeof(text)) != 0) {
             send_error(app, client_id, req_id, "bad_value", text);
             return;
         }
@@ -885,6 +1038,8 @@ void sl_app_destroy(sl_app *app)
         return;
     }
     sl_net_destroy(app->net);
+    cJSON_Delete(app->sheet_flight);
+    cJSON_Delete(app->sheet_plan);
     free(app);
 }
 

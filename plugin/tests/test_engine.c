@@ -123,6 +123,47 @@ static void test_split_and_distribute(void)
     CHECK(warn & SL_DIST_HOLD_OVERLOAD);
 }
 
+static void test_weights_and_limits(void)
+{
+    sl_layout layout;
+    sl_loadsheet sheet;
+    sl_load target;
+    sl_limits lim;
+    sl_weights w;
+
+    make_layout(&layout);
+    layout.mtow_kg = 75500.0;
+    make_sheet(&sheet, 100, 100, 1000.0, 8000.0);
+    sheet.taxi_fuel_kg = 200.0;
+    sheet.trip_fuel_kg = 3000.0;
+    sl_load_distribute(&sheet, &layout, &target);
+    sl_weights_compute(&target, &layout, 84.0, 15.0, &sheet, &w);
+    CHECK(w.payload == 100 * 84.0 + 100 * 15.0 + 1000.0);
+    CHECK(w.zfw == 40000.0 + w.payload);
+    CHECK(fabs(w.ramp - (w.zfw + 8000.0)) < 0.01);
+    CHECK(fabs(w.tow - (w.ramp - 200.0)) < 0.01);
+    CHECK(fabs(w.law - (w.tow - 3000.0)) < 0.01);
+
+    /* Aircraft only: MTOW from the sim, no MZFW/MLW. */
+    sl_limits_effective(&layout, NULL, &lim);
+    CHECK(lim.mtow_kg == 75500.0 && lim.mzfw_kg == 0.0 && lim.seats == 0);
+    CHECK(sl_limits_exceeded(&w, 100, &lim) == 0);
+
+    /* The smaller known value wins. */
+    sheet.mzfw_kg = 50000.0;
+    sheet.mtow_kg = 60000.0;
+    sheet.mlw_kg = 80000.0;
+    sheet.max_pax = 90;
+    sl_limits_effective(&layout, &sheet, &lim);
+    CHECK(lim.mtow_kg == 60000.0 && lim.mzfw_kg == 50000.0);
+    CHECK(lim.mlw_kg == 80000.0 && lim.seats == 90);
+    CHECK(sl_limits_exceeded(&w, 100, &lim)
+          == (SL_LIMIT_MZFW | SL_LIMIT_SEATS));
+    sheet.mtow_kg = 50000.0;
+    sl_limits_effective(&layout, &sheet, &lim);
+    CHECK(sl_limits_exceeded(&w, 80, &lim) & SL_LIMIT_MTOW);
+}
+
 typedef struct run_log {
     double pax_start;   /* first time pax left WAITING */
     double pax_done;
@@ -419,6 +460,7 @@ static void test_unloading(void)
 void test_engine(void)
 {
     test_split_and_distribute();
+    test_weights_and_limits();
     test_realistic_sequence();
     test_sequence_options();
     test_determinism_and_large_steps();

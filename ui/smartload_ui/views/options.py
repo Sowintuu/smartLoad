@@ -1,0 +1,169 @@
+"""Standard level options: plugin loading options and UI options."""
+
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QSpinBox,
+    QVBoxLayout, QWidget,
+)
+
+SEQUENCES = (("Realistic (fuel and cargo first)", "realistic"),
+             ("Everything at once", "parallel"))
+
+
+class OptionsView(QWidget):
+    """Plugin options are sent with set_options; UI options are local."""
+
+    log_message = Signal(str, str)
+    ui_options_changed = Signal()
+
+    def __init__(self, connection, settings, parent=None):
+        super().__init__(parent)
+        self.connection = connection
+        self.settings = settings
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        box = QGroupBox("Loading options")
+        form = QFormLayout(box)
+        self.sequence = QComboBox()
+        for label, value in SEQUENCES:
+            self.sequence.addItem(label, value)
+        self.fuel_with_pax = QCheckBox("Fuelling with passengers on board")
+        self.boarding_delay = QSpinBox()
+        self.boarding_delay.setRange(0, 120)
+        self.boarding_delay.setSuffix(" min")
+        self.fuel_rate = QSpinBox()
+        self.fuel_rate.setRange(50, 5000)
+        self.fuel_rate.setSingleStep(50)
+        self.fuel_rate.setSuffix(" kg/min")
+        self.pause_fuel = QCheckBox("Pause fuelling while engines run")
+        self.block_limits = QCheckBox("Block loading above weight limits")
+        self.empty_on_load = QCheckBox("Empty aircraft when loaded")
+        self.empty_on_load.setToolTip(
+            "Remove passengers and cargo when an aircraft is loaded at the "
+            "gate (fuel stays)")
+        self.continue_paused = QCheckBox("Continue while X-Plane is paused")
+        self.fuel_with_pax.setToolTip(
+            "Boarding may start before fuelling is complete")
+        self.block_limits.setToolTip(
+            "Refuse to start if the planned load is above MZFW, MTOW, MLW "
+            "or the seats")
+        self.pax_weight = QDoubleSpinBox()
+        self.pax_weight.setRange(30, 200)
+        self.pax_weight.setDecimals(0)
+        self.pax_weight.setSuffix(" kg")
+        self.bag_weight = QDoubleSpinBox()
+        self.bag_weight.setRange(0, 100)
+        self.bag_weight.setDecimals(0)
+        self.bag_weight.setSuffix(" kg")
+        self.bags_per_pax = QDoubleSpinBox()
+        self.bags_per_pax.setRange(0, 5)
+        self.bags_per_pax.setSingleStep(0.1)
+        self.bags_per_pax.setDecimals(1)
+
+        form.addRow("Sequence", self.sequence)
+        form.addRow(self.fuel_with_pax)
+        form.addRow("Latest boarding start", self.boarding_delay)
+        self.boarding_delay.setToolTip(
+            "Boarding starts when fuelling is done, but at the latest this "
+            "long after the start")
+        form.addRow("Fuel flow", self.fuel_rate)
+        form.addRow(self.pause_fuel)
+        form.addRow(self.block_limits)
+        form.addRow(self.empty_on_load)
+        form.addRow(self.continue_paused)
+        form.addRow("Std. passenger weight", self.pax_weight)
+        form.addRow("Std. bag weight", self.bag_weight)
+        form.addRow("Bags per passenger", self.bags_per_pax)
+        layout.addWidget(box)
+
+        # widget -> (signal, option key, getter); key None = top level
+        self.bindings = (
+            (self.sequence, self.sequence.currentIndexChanged, "sequence",
+             lambda: self.sequence.currentData()),
+            (self.fuel_with_pax, self.fuel_with_pax.toggled, "fuel_with_pax",
+             self.fuel_with_pax.isChecked),
+            (self.boarding_delay, self.boarding_delay.valueChanged,
+             "boarding_delay_min", self.boarding_delay.value),
+            (self.fuel_rate, self.fuel_rate.valueChanged, "fuel_rate_kg_min",
+             self.fuel_rate.value),
+            (self.pause_fuel, self.pause_fuel.toggled,
+             "pause_fuel_engines_running", self.pause_fuel.isChecked),
+            (self.block_limits, self.block_limits.toggled,
+             "block_above_limits", self.block_limits.isChecked),
+            (self.empty_on_load, self.empty_on_load.toggled,
+             "empty_payload_on_load", self.empty_on_load.isChecked),
+            (self.pax_weight, self.pax_weight.valueChanged,
+             "default_pax_weight_kg", self.pax_weight.value),
+            (self.bag_weight, self.bag_weight.valueChanged,
+             "default_bag_weight_kg", self.bag_weight.value),
+            (self.bags_per_pax, self.bags_per_pax.valueChanged,
+             "bags_per_pax", lambda: round(self.bags_per_pax.value(), 1)),
+        )
+        for _, signal, key, getter in self.bindings:
+            signal.connect(lambda *_, k=key, g=getter: self._send(
+                {"loading": {k: g()}}))
+        self.continue_paused.toggled.connect(
+            lambda on: self._send({"continue_when_paused": on}))
+
+        ui_box = QGroupBox("Window options")
+        ui_form = QFormLayout(ui_box)
+        self.use_sb_weights = QCheckBox("Use SimBrief pax and bag weights")
+        self.use_sb_weights.setToolTip(
+            "Off: use the standard weights and bags per passenger")
+        self.split_bags = QCheckBox("Split SimBrief pax weight into bags")
+        self.split_bags.setToolTip(
+            "SimBrief passenger weights often include the bags. smartLoad "
+            "then loads passengers with the standard weight and puts the "
+            "rest into bags, so the total stays the same.")
+        self.show_loadsheet = QCheckBox("Show final loadsheet automatically")
+        for box_widget, attr in ((self.use_sb_weights,
+                                  "use_simbrief_weights"),
+                                 (self.split_bags, "split_simbrief_bags"),
+                                 (self.show_loadsheet,
+                                  "show_loadsheet_on_complete")):
+            box_widget.setChecked(getattr(settings, attr))
+            box_widget.toggled.connect(
+                lambda on, a=attr: self._set_ui_option(a, on))
+            ui_form.addRow(box_widget)
+        layout.addWidget(ui_box)
+        self.setEnabled(False)
+
+    def update_options(self, options):
+        """Show the plugin's options (blocks signals while doing it)."""
+        loading = options.get("loading") or {}
+        widgets = [b[0] for b in self.bindings] + [self.continue_paused]
+        for widget in widgets:
+            widget.blockSignals(True)
+        index = self.sequence.findData(loading.get("sequence"))
+        if index >= 0:
+            self.sequence.setCurrentIndex(index)
+        for widget, key in ((self.fuel_with_pax, "fuel_with_pax"),
+                            (self.pause_fuel, "pause_fuel_engines_running"),
+                            (self.block_limits, "block_above_limits"),
+                            (self.empty_on_load, "empty_payload_on_load")):
+            widget.setChecked(bool(loading.get(key)))
+        for widget, key in ((self.boarding_delay, "boarding_delay_min"),
+                            (self.fuel_rate, "fuel_rate_kg_min"),
+                            (self.pax_weight, "default_pax_weight_kg"),
+                            (self.bag_weight, "default_bag_weight_kg"),
+                            (self.bags_per_pax, "bags_per_pax")):
+            if key in loading:
+                widget.setValue(loading[key])
+        self.continue_paused.setChecked(
+            bool(options.get("continue_when_paused")))
+        for widget in widgets:
+            widget.blockSignals(False)
+
+    def _send(self, payload):
+        def on_reply(message):
+            if message.get("type") == "error":
+                self.log_message.emit(
+                    f"Option not saved: {message['payload'].get('message')}",
+                    "error")
+
+        self.connection.send("set_options", payload, on_reply)
+
+    def _set_ui_option(self, attr, value):
+        setattr(self.settings, attr, value)
+        self.ui_options_changed.emit()

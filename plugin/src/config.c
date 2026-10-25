@@ -95,6 +95,8 @@ static int apply_loading(sl_config *cfg, const cJSON *obj)
     bad += get_bool(obj, "fuel_with_pax", &eng->fuel_with_pax);
     bad += get_bool(obj, "pause_fuel_engines_running",
                     &eng->block_fuel_engines);
+    bad += get_bool(obj, "block_above_limits",
+                    &cfg->turn.block_above_limits);
     bad += get_number(obj, "boarding_delay_min", 0.0, 120.0, 60.0,
                       &eng->boarding_delay_s);
     bad += get_number(obj, "fuel_rate_kg_min", 50.0, 5000.0, 1.0,
@@ -173,6 +175,8 @@ cJSON *sl_config_options_json(const sl_config *cfg)
     cJSON_AddBoolToObject(loading, "fuel_with_pax", eng->fuel_with_pax);
     cJSON_AddBoolToObject(loading, "pause_fuel_engines_running",
                           eng->block_fuel_engines);
+    cJSON_AddBoolToObject(loading, "block_above_limits",
+                          cfg->turn.block_above_limits);
     cJSON_AddNumberToObject(loading, "boarding_delay_min",
                             eng->boarding_delay_s / 60.0);
     cJSON_AddNumberToObject(loading, "fuel_rate_kg_min",

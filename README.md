@@ -5,9 +5,10 @@ X-Plane 12, with SimBrief import and automatic chocks / ground power handling.
 Priority aircraft: ToLiss A319 and A340-600; other aircraft via a generic
 adapter and JSON profiles.
 
-Status: **milestone M1** – real-time loading of passengers, bags, cargo and
-fuel for any aircraft (generic adapter), Simple view in the control window.
-Not yet tested inside X-Plane. See [docs/SPEC.md](docs/SPEC.md) for the full
+Status: **milestone M2** – real-time loading of passengers, bags, cargo and
+fuel for any aircraft (generic adapter), SimBrief import, weight limits,
+airline-style loadsheet, Simple and Standard view. Not yet tested inside
+X-Plane. See [docs/SPEC.md](docs/SPEC.md) for the full
 specification and the milestones.
 
 ## Repository layout

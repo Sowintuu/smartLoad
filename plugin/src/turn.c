@@ -42,6 +42,7 @@ void sl_turn_default_options(sl_turn_options *opt)
     sl_engine_default_options(&opt->engine);
     opt->arrival_debounce_s = 10.0;
     opt->continue_when_paused = 0;
+    opt->block_above_limits = 0;
 }
 
 static void emit(sl_turn *t, sl_log_level level, const char *code,
@@ -102,13 +103,47 @@ void sl_turn_reset(sl_turn *t, const sl_load *current, const sl_phase *phase)
     set_state(t, is_parked(phase) ? SL_STATE_IDLE : SL_STATE_DEPARTED);
 }
 
+/* The loadsheet for weights and limits, NULL if none. */
+static const sl_loadsheet *active_sheet(const sl_turn *t)
+{
+    return t->has_sheet && !t->sheet_pending ? &t->sheet : NULL;
+}
+
+void sl_turn_limits(const sl_turn *t, sl_limits *out)
+{
+    sl_limits_effective(&t->engine.layout, active_sheet(t), out);
+}
+
+void sl_turn_weights(const sl_turn *t, int target, sl_weights *out)
+{
+    const sl_engine *e = &t->engine;
+
+    sl_weights_compute(target ? &e->target : &e->current, &e->layout,
+                       e->pax_weight_kg, e->bag_weight_kg, active_sheet(t),
+                       out);
+}
+
+int sl_turn_target_exceeded(const sl_turn *t)
+{
+    sl_limits lim;
+    sl_weights w;
+
+    sl_turn_limits(t, &lim);
+    sl_turn_weights(t, 1, &w);
+    return sl_limits_exceeded(&w, sl_load_pax(&t->engine.target,
+                                              &t->engine.layout),
+                              &lim);
+}
+
 /* Applies the stored loadsheet as engine target. */
 static void apply_sheet(sl_turn *t)
 {
     sl_load target;
     int warnings = sl_load_distribute(&t->sheet, &t->engine.layout, &target);
     const sl_layout *l = &t->engine.layout;
-    double zfw;
+    sl_limits lim;
+    sl_weights w;
+    int exceeded;
 
     t->sheet_pending = 0;
     sl_engine_set_target(&t->engine, &target, t->sheet.pax_weight_kg,
@@ -126,16 +161,27 @@ static void apply_sheet(sl_turn *t)
     if (warnings & SL_DIST_HOLD_OVERLOAD) {
         emit(t, SL_LOG_WARN, "LIMIT_HOLD", "A cargo hold is overloaded");
     }
-    zfw = l->oew_kg + sl_load_payload(&target, l, t->sheet.pax_weight_kg,
-                                      t->sheet.bag_weight_kg);
-    if (l->mzfw_kg > 0.0 && zfw > l->mzfw_kg) {
+
+    sl_turn_limits(t, &lim);
+    sl_turn_weights(t, 1, &w);
+    exceeded = sl_limits_exceeded(&w, sl_load_pax(&target, l), &lim);
+    if (exceeded & SL_LIMIT_MZFW) {
         emit(t, SL_LOG_WARN, "LIMIT_MZFW",
-             "ZFW %.0f kg is above MZFW %.0f kg", zfw, l->mzfw_kg);
+             "ZFW %.0f kg is above MZFW %.0f kg", w.zfw, lim.mzfw_kg);
     }
-    if (l->mtow_kg > 0.0 && zfw + sl_load_fuel(&target, l) > l->mtow_kg) {
+    if (exceeded & SL_LIMIT_MTOW) {
         emit(t, SL_LOG_WARN, "LIMIT_MTOW",
-             "Ramp weight %.0f kg is above MTOW %.0f kg",
-             zfw + sl_load_fuel(&target, l), l->mtow_kg);
+             "TOW %.0f kg is above MTOW %.0f kg", w.tow, lim.mtow_kg);
+    }
+    if (exceeded & SL_LIMIT_MLW) {
+        emit(t, SL_LOG_WARN, "LIMIT_MLW",
+             "Landing weight %.0f kg is above MLW %.0f kg", w.law,
+             lim.mlw_kg);
+    }
+    if ((exceeded & SL_LIMIT_SEATS) && !(warnings & SL_DIST_PAX_CLAMPED)) {
+        emit(t, SL_LOG_WARN, "LIMIT_SEATS",
+             "%d passengers, but only %d seats", sl_load_pax(&target, l),
+             lim.seats);
     }
 }
 
@@ -207,6 +253,9 @@ const char *sl_turn_start(sl_turn *t, int mask, const sl_phase *phase)
     }
     if (t->sheet_pending) {
         apply_sheet(t);
+    }
+    if (t->opt.block_above_limits && sl_turn_target_exceeded(t) != 0) {
+        return "limit_exceeded";
     }
     sl_engine_start(&t->engine, mask & SL_OPS_ALL);
     set_state(t, SL_STATE_LOADING);

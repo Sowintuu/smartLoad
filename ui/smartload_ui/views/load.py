@@ -1,16 +1,23 @@
-"""Simple view: loadsheet, start/pause/deboard and progress bars."""
+"""Load view: SimBrief, loadsheet entry, controls and progress.
+
+Simple level: passengers, cargo, fuel. Standard level adds the passenger
+and bag weights, bags and taxi/trip fuel.
+"""
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox, QDoubleSpinBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
-    QMessageBox, QProgressBar, QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QLineEdit, QMessageBox, QProgressBar, QPushButton, QSpinBox, QToolButton,
+    QVBoxLayout, QWidget,
 )
 
-from smartload_ui import display
+from smartload_ui import display, simbrief
 
 MAX_PAX = 999
+MAX_BAGS = 2000
 MAX_CARGO_KG = 200000
 MAX_FUEL_KG = 500000
+MAX_TAXI_KG = 20000
 
 # (label, factor) for the time factor selector; 0 = instant
 TIME_FACTORS = (("1× (real time)", 1), ("2×", 2), ("5×", 5),
@@ -28,12 +35,12 @@ OPS = (("pax", "Passengers"), ("cargo", "Cargo and bags"), ("fuel", "Fuel"))
 class MassSpinBox(QDoubleSpinBox):
     """Spin box that shows kg or lbs but stores kg."""
 
-    def __init__(self, max_kg, step_kg, parent=None):
+    def __init__(self, max_kg, step_kg, decimals=0, parent=None):
         super().__init__(parent)
         self._max_kg = max_kg
         self._step_kg = step_kg
         self._units = "kg"
-        self.setDecimals(0)
+        self.setDecimals(decimals)
         self.setGroupSeparatorShown(True)
         self.setAlignment(Qt.AlignRight)
         self.set_units("kg")
@@ -55,19 +62,28 @@ class MassSpinBox(QDoubleSpinBox):
         self.setValue(display.kg_to_unit(kg, self._units))
 
 
-class SimpleView(QWidget):
-    """Loadsheet entry, controls and progress for the Simple level."""
+class LoadView(QWidget):
+    """Loadsheet entry, controls and progress."""
 
     log_message = Signal(str, str)  # text, level
+    show_loadsheet = Signal()
 
     def __init__(self, connection, settings, parent=None):
         super().__init__(parent)
         self.connection = connection
         self.settings = settings
         self.state = {}
+        self.aircraft = {}
+        self.options = {}
+        # flight/plan/limits of the current loadsheet (SimBrief)
+        self.sheet_info = {}
         self._form_dirty = False
+        self.fetcher = simbrief.SimbriefFetcher(parent=self)
+        self.fetcher.fetched.connect(self._on_fetched)
+        self.fetcher.failed.connect(self._on_fetch_failed)
         self._build()
         self.set_units(settings.units)
+        self.set_detail_level(settings.detail_level)
         self.update_state({})
 
     # ---- construction -----------------------------------------------------
@@ -76,20 +92,65 @@ class SimpleView(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
+        sb_box = QGroupBox("SimBrief")
+        grid = QGridLayout(sb_box)
+        self.pilot_edit = QLineEdit(self.settings.simbrief_id)
+        self.pilot_edit.setPlaceholderText("Pilot ID or username")
+        self.pilot_edit.returnPressed.connect(self._on_fetch)
+        self.fetch_button = QPushButton("Fetch")
+        self.fetch_button.clicked.connect(self._on_fetch)
+        self.flight_label = QLabel("No flight plan")
+        self.flight_label.setWordWrap(True)
+        self.clear_button = QToolButton()
+        self.clear_button.setText("×")
+        self.clear_button.setToolTip("Forget the flight plan")
+        self.clear_button.clicked.connect(self._clear_flight)
+        grid.addWidget(QLabel("Pilot ID"), 0, 0)
+        grid.addWidget(self.pilot_edit, 0, 1)
+        grid.addWidget(self.fetch_button, 0, 2)
+        grid.addWidget(self.flight_label, 1, 0, 1, 2)
+        grid.addWidget(self.clear_button, 1, 2, Qt.AlignRight)
+        layout.addWidget(sb_box)
+
         sheet_box = QGroupBox("Loadsheet")
         grid = QGridLayout(sheet_box)
         self.pax_spin = QSpinBox()
         self.pax_spin.setRange(0, MAX_PAX)
         self.pax_spin.setAlignment(Qt.AlignRight)
+        self.pax_weight_spin = MassSpinBox(200, 1)
+        self.bags_spin = QSpinBox()
+        self.bags_spin.setRange(-1, MAX_BAGS)
+        self.bags_spin.setSpecialValueText("auto")
+        self.bags_spin.setValue(-1)
+        self.bags_spin.setAlignment(Qt.AlignRight)
+        self.bags_spin.setToolTip("auto: bags per passenger from the options")
+        self.bag_weight_spin = MassSpinBox(100, 1)
         self.cargo_spin = MassSpinBox(MAX_CARGO_KG, 100)
         self.fuel_spin = MassSpinBox(MAX_FUEL_KG, 100)
-        for row, (label, widget) in enumerate((
-                ("Passengers", self.pax_spin),
-                ("Cargo (without bags)", self.cargo_spin),
-                ("Block fuel", self.fuel_spin))):
-            grid.addWidget(QLabel(label), row, 0)
+        self.taxi_spin = MassSpinBox(MAX_TAXI_KG, 50)
+        self.trip_spin = MassSpinBox(MAX_FUEL_KG, 100)
+        self.taxi_spin.setSpecialValueText("unknown")
+        self.trip_spin.setSpecialValueText("unknown")
+        self.pax_weight_spin.set_kg(84)
+        self.bag_weight_spin.set_kg(15)
+        rows = (
+            ("Passengers", self.pax_spin, False),
+            ("Passenger weight", self.pax_weight_spin, True),
+            ("Bags", self.bags_spin, True),
+            ("Bag weight", self.bag_weight_spin, True),
+            ("Cargo (without bags)", self.cargo_spin, False),
+            ("Block fuel", self.fuel_spin, False),
+            ("Taxi fuel", self.taxi_spin, True),
+            ("Trip fuel", self.trip_spin, True),
+        )
+        self.standard_widgets = []
+        for row, (label, widget, standard) in enumerate(rows):
+            label_widget = QLabel(label)
+            grid.addWidget(label_widget, row, 0)
             grid.addWidget(widget, row, 1)
             widget.valueChanged.connect(self._on_form_edited)
+            if standard:
+                self.standard_widgets += [label_widget, widget]
         layout.addWidget(sheet_box)
 
         controls = QGridLayout()
@@ -103,6 +164,8 @@ class SimpleView(QWidget):
         self.finish_button.clicked.connect(lambda: self._command("instant"))
         self.deboard_button = QPushButton("Deboard")
         self.deboard_button.clicked.connect(self._on_deboard)
+        self.loadsheet_button = QPushButton("Loadsheet")
+        self.loadsheet_button.clicked.connect(self.show_loadsheet)
         self.factor_combo = QComboBox()
         for label, factor in TIME_FACTORS:
             self.factor_combo.addItem(label, factor)
@@ -115,7 +178,8 @@ class SimpleView(QWidget):
         speed = QHBoxLayout()
         speed.addWidget(QLabel("Speed"))
         speed.addWidget(self.factor_combo, 1)
-        controls.addLayout(speed, 2, 0, 1, 3)
+        controls.addLayout(speed, 2, 0, 1, 2)
+        controls.addWidget(self.loadsheet_button, 2, 2)
         layout.addLayout(controls)
 
         progress_box = QGroupBox("Progress")
@@ -147,18 +211,51 @@ class SimpleView(QWidget):
 
     def set_units(self, units):
         self.settings.units = units
-        self.cargo_spin.set_units(units)
-        self.fuel_spin.set_units(units)
+        for spin in (self.pax_weight_spin, self.bag_weight_spin,
+                     self.cargo_spin, self.fuel_spin, self.taxi_spin,
+                     self.trip_spin):
+            spin.set_units(units)
         self.update_state(self.state)
+
+    def set_detail_level(self, level):
+        for widget in self.standard_widgets:
+            widget.setVisible(level != "simple")
+
+    def set_aircraft(self, aircraft):
+        self.aircraft = aircraft
+
+    def set_options(self, options):
+        """Plugin options: default weights for new loadsheets."""
+        first = not self.options
+        self.options = options
+        loading = options.get("loading") or {}
+        defaults = ((self.pax_weight_spin, "default_pax_weight_kg"),
+                    (self.bag_weight_spin, "default_bag_weight_kg"))
+        if first and not self._form_dirty and not self.state.get("loadsheet"):
+            for spin, key in defaults:
+                if key in loading:
+                    spin.blockSignals(True)
+                    spin.set_kg(loading[key])
+                    spin.blockSignals(False)
 
     def loadsheet_payload(self):
         """The form content as set_loadsheet payload (kg)."""
-        return {
-            "source": "manual",
+        payload = {
+            "source": self.sheet_info.get("source", "manual"),
             "pax": self.pax_spin.value(),
+            "pax_weight_kg": round(self.pax_weight_spin.kg(), 1),
+            "bags": {"weight_kg": round(self.bag_weight_spin.kg(), 1)},
             "cargo_kg": round(self.cargo_spin.kg(), 1),
             "block_fuel_kg": round(self.fuel_spin.kg(), 1),
+            "fuel": {"taxi_kg": round(self.taxi_spin.kg(), 1) or None,
+                     "trip_kg": round(self.trip_spin.kg(), 1) or None},
         }
+        if self.bags_spin.value() >= 0:
+            payload["bags"]["count"] = self.bags_spin.value()
+        for key in ("limits", "flight", "plan"):
+            if self.sheet_info.get(key):
+                payload[key] = self.sheet_info[key]
+        return payload
 
     def update_state(self, state):
         """Show a state message payload from the plugin ({} = unknown)."""
@@ -170,19 +267,100 @@ class SimpleView(QWidget):
         self._update_progress(state)
         self._update_summary(state)
 
+    # ---- SimBrief ---------------------------------------------------------
+
+    def _on_fetch(self):
+        pilot = self.pilot_edit.text().strip()
+        if not pilot:
+            self.log_message.emit("Enter your SimBrief Pilot ID", "warning")
+            return
+        self.settings.simbrief_id = pilot
+        self.fetch_button.setEnabled(False)
+        self.fetch_button.setText("Fetching...")
+        self.fetcher.fetch(pilot)
+
+    def _fetch_done(self):
+        self.fetch_button.setEnabled(True)
+        self.fetch_button.setText("Fetch")
+
+    def _on_fetch_failed(self, text):
+        self._fetch_done()
+        self.log_message.emit(text, "error")
+
+    def _on_fetched(self, ofp):
+        self._fetch_done()
+        loading = self.options.get("loading") or {}
+        sheet = simbrief.to_loadsheet(
+            ofp,
+            use_simbrief_weights=self.settings.use_simbrief_weights,
+            split_bags=self.settings.split_simbrief_bags,
+            default_pax_weight_kg=loading.get("default_pax_weight_kg", 84),
+            default_bag_weight_kg=loading.get("default_bag_weight_kg", 15),
+            bags_per_pax=loading.get("bags_per_pax", 1.0))
+        self._set_form(sheet)
+        self._form_dirty = True
+        fuel = display.format_mass(ofp.block_fuel_kg, self.settings.units)
+        self.log_message.emit(f"SimBrief: {ofp.flight_text}, {ofp.pax} pax, "
+                              f"block fuel {fuel}", "info")
+        icao = (self.aircraft.get("icao") or "").upper()
+        if icao and ofp.aircraft_icao and ofp.aircraft_icao.upper() != icao:
+            self.log_message.emit(
+                f"The flight plan is for a {ofp.aircraft_icao}, "
+                f"but the aircraft is a {icao}", "warning")
+
+    def _clear_flight(self):
+        self.sheet_info = {}
+        self._form_dirty = True
+        self._show_flight()
+
+    def _show_flight(self):
+        flight = self.sheet_info.get("flight") or {}
+        if not flight:
+            self.flight_label.setText("No flight plan")
+            self.clear_button.setEnabled(False)
+            return
+        name = flight.get("callsign") or (
+            f"{flight.get('airline', '')}{flight.get('flight_number', '')}")
+        aircraft = " ".join(x for x in (flight.get("aircraft"),
+                                        flight.get("registration")) if x)
+        self.flight_label.setText(
+            f"<b>{name}</b> {flight.get('origin', '')}–"
+            f"{flight.get('destination', '')} {aircraft}")
+        self.clear_button.setEnabled(True)
+
     # ---- state display ----------------------------------------------------
+
+    def _set_form(self, sheet):
+        """Fill all fields from a loadsheet (plugin or SimBrief)."""
+        widgets = (self.pax_spin, self.pax_weight_spin, self.bags_spin,
+                   self.bag_weight_spin, self.cargo_spin, self.fuel_spin,
+                   self.taxi_spin, self.trip_spin)
+        for widget in widgets:
+            widget.blockSignals(True)
+        bags = sheet.get("bags") or {}
+        fuel = sheet.get("fuel") or {}
+        self.pax_spin.setValue(int(sheet.get("pax", 0)))
+        if sheet.get("pax_weight_kg"):
+            self.pax_weight_spin.set_kg(float(sheet["pax_weight_kg"]))
+        self.bags_spin.setValue(int(bags.get("count", -1)))
+        if bags.get("weight_kg") is not None:
+            self.bag_weight_spin.set_kg(float(bags["weight_kg"]))
+        self.cargo_spin.set_kg(float(sheet.get("cargo_kg", 0.0)))
+        self.fuel_spin.set_kg(float(sheet.get("block_fuel_kg", 0.0)))
+        self.taxi_spin.set_kg(float(fuel.get("taxi_kg") or 0.0))
+        self.trip_spin.set_kg(float(fuel.get("trip_kg") or 0.0))
+        for widget in widgets:
+            widget.blockSignals(False)
+        self.sheet_info = {key: sheet.get(key) for key in
+                           ("source", "limits", "flight", "plan")
+                           if sheet.get(key)}
+        self._show_flight()
 
     def _fill_form(self, sheet):
         """Take over the plugin's loadsheet unless the user is editing."""
         if not sheet or self._form_dirty:
             return
-        for widget in (self.pax_spin, self.cargo_spin, self.fuel_spin):
-            widget.blockSignals(True)
-        self.pax_spin.setValue(int(sheet.get("pax", 0)))
-        self.cargo_spin.set_kg(float(sheet.get("cargo_kg", 0.0)))
-        self.fuel_spin.set_kg(float(sheet.get("block_fuel_kg", 0.0)))
-        for widget in (self.pax_spin, self.cargo_spin, self.fuel_spin):
-            widget.blockSignals(False)
+        self._set_form(sheet)
 
     def _update_buttons(self, connected, plugin_state, state):
         paused = bool(state.get("paused"))
@@ -208,6 +386,7 @@ class SimpleView(QWidget):
         self.deboard_button.setEnabled(
             connected and has_payload
             and plugin_state in STARTABLE + ("LOADING", "PAUSED"))
+        self.loadsheet_button.setEnabled(bool(state.get("loadsheet")))
 
         factor = state.get("time_factor")
         index = self.factor_combo.findData(factor)
@@ -274,14 +453,14 @@ class SimpleView(QWidget):
         payload = display.format_mass(weights.get("payload_kg", 0), units)
         fuel = display.format_mass(weights.get("fuel_kg", 0), units)
         total = weights.get("total_kg", 0.0)
-        mtow = weights.get("mtow_kg")
         line = (f"Payload {payload} · Fuel {fuel} · "
                 f"Total {display.format_mass(total, units)}")
-        if mtow:
-            line += f" (MTOW {display.format_mass(mtow, units)})"
+        exceeded = (state.get("limits") or {}).get("exceeded") or []
+        if exceeded:
+            line += f" · above {', '.join(exceeded)}"
         self.weights_label.setText(line)
         self.weights_label.setStyleSheet(
-            "color: #c0392b;" if mtow and total > mtow else "")
+            "color: #c0392b;" if exceeded else "")
 
     # ---- actions ----------------------------------------------------------
 

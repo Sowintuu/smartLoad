@@ -1,0 +1,214 @@
+"""Load view and Standard level against the plugin core (C dev host)."""
+
+import http.server
+import threading
+from pathlib import Path
+
+import pytest
+
+from conftest import requires_devhost, wait_until
+from smartload_ui.main_window import MainWindow
+from smartload_ui.settings import Settings
+
+OFP = Path(__file__).parent / "data" / "simbrief_a319_kgs.json"
+
+
+def make_window(port, **settings):
+    window = MainWindow(Settings(port=port, **settings))
+    window.start()
+    assert wait_until(lambda: window.view.state.get("state") == "IDLE")
+    return window
+
+
+def plugin_state(window):
+    return window.view.state.get("state")
+
+
+def set_factor(view, factor):
+    view.factor_combo.setCurrentIndex(view.factor_combo.findData(factor))
+    assert wait_until(lambda: view.state.get("time_factor") == factor)
+
+
+@requires_devhost
+def test_instant_load_and_deboard(qapp, devhost, tmp_settings):
+    window = make_window(devhost.port)
+    view = window.view
+    assert view.start_button.isEnabled()
+    assert not view.deboard_button.isEnabled()  # empty aircraft
+
+    view.pax_spin.setValue(120)
+    view.cargo_spin.set_kg(1500)
+    view.fuel_spin.set_kg(8000)
+    set_factor(view, 0)
+    view.start_button.click()
+    assert wait_until(lambda: plugin_state(window) == "LOADED")
+    current = view.state["current"]
+    assert current["pax"] == 120
+    assert current["bags"] == 120  # 1 bag per pax by default
+    assert abs(current["fuel_kg"] - 8000) < 1
+    assert view.rows["pax"][0].value() == 100
+    assert view.rows["pax"][1].text() == "120 / 120"
+    assert view.deboard_button.isEnabled()
+
+    view.deboard_button.click()
+    assert wait_until(lambda: plugin_state(window) == "IDLE"
+                      and view.state["current"]["pax"] == 0)
+    window.close()
+
+
+@requires_devhost
+def test_real_time_pause_and_departure(qapp, devhost, tmp_settings):
+    window = make_window(devhost.port)
+    view = window.view
+    view.pax_spin.setValue(60)
+    view.fuel_spin.set_kg(4000)
+    set_factor(view, 10)
+    view.start_button.click()
+    assert wait_until(lambda: plugin_state(window) == "LOADING")
+    assert view.start_button.text() == "Update loadsheet"
+    assert wait_until(lambda: view.state["ops"]["fuel"]["status"]
+                      in ("setup", "running"))
+    assert "fuel truck" in view.rows["fuel"][2].text() \
+        or "Fuelling" in view.rows["fuel"][2].text()
+
+    view.pause_button.click()
+    assert wait_until(lambda: plugin_state(window) == "PAUSED")
+    assert view.pause_button.text() == "Resume"
+    view.pause_button.click()
+    assert wait_until(lambda: plugin_state(window) == "LOADING")
+
+    view.finish_button.click()
+    assert wait_until(lambda: plugin_state(window) == "LOADED")
+
+    # Engines start: departed; a new loadsheet is kept for later.
+    devhost.command("depart")
+    assert wait_until(lambda: plugin_state(window) == "DEPARTED")
+    assert view.start_button.text() == "Save for next flight"
+    view.pax_spin.setValue(30)
+    view.start_button.click()
+    assert wait_until(lambda: view.state.get("loadsheet_pending"))
+
+    devhost.command("arrive")
+    assert wait_until(lambda: plugin_state(window) == "PLANNED", 15)
+    window.close()
+
+
+@requires_devhost
+def test_units_and_errors(qapp, devhost, tmp_settings):
+    window = make_window(devhost.port)
+    view = window.view
+    view.fuel_spin.set_kg(1000)
+    window._set_units("lbs")
+    assert view.fuel_spin.suffix() == " lbs"
+    assert abs(view.fuel_spin.value() - 2204.6) < 1
+    assert abs(view.loadsheet_payload()["block_fuel_kg"] - 1000) < 0.5
+    window._set_units("kg")
+    assert abs(view.fuel_spin.value() - 1000) < 0.5
+
+    # Start in the air is refused and reported in the log.
+    devhost.command("ground 0")
+    devhost.command("engines 1")
+    assert wait_until(lambda: plugin_state(window) == "DEPARTED")
+    devhost.command("ground 1")
+    devhost.command("engines 0")
+    view.pax_spin.setValue(10)
+    view.start_button.click()
+    assert wait_until(lambda: view.state.get("loadsheet_pending"))
+    view.deboard_button.setEnabled(True)
+    view.deboard_button.click()
+    assert wait_until(
+        lambda: "departed" in window.log_view.toPlainText())
+    window.close()
+
+
+class OfpHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):  # noqa: N802 (http.server API)
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(OFP.read_bytes())
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def ofp_server():
+    httpd = http.server.HTTPServer(("127.0.0.1", 0), OfpHandler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{httpd.server_port}/fetch"
+    httpd.shutdown()
+
+
+@requires_devhost
+def test_simbrief_to_final_loadsheet(qapp, devhost, ofp_server,
+                                     tmp_settings):
+    window = make_window(devhost.port, detail_level="standard")
+    view = window.view
+    assert wait_until(lambda: window.options_view.isEnabled())
+    view.fetcher.base_url = ofp_server
+    view.pilot_edit.setText("1")
+    view.fetch_button.click()
+    assert wait_until(lambda: view.pax_spin.value() == 105)
+    assert "DLH2061" in view.flight_label.text()
+    assert view.bags_spin.value() == 105        # split from 100 kg pax
+    assert round(view.bag_weight_spin.kg()) == 16
+    assert round(view.trip_spin.kg()) == 2619
+    assert window.settings.simbrief_id == "1"
+
+    view.factor_combo.setCurrentIndex(view.factor_combo.findData(0))
+    assert wait_until(lambda: view.state.get("time_factor") == 0)
+    view.start_button.click()
+    assert wait_until(lambda: view.state.get("state") == "LOADED")
+    state = view.state
+    assert state["limits"]["mzfw_kg"] == 58500
+    assert state["limits"]["mtow_kg"] == 65119   # SimBrief < sim 75500
+    assert state["loadsheet"]["flight"]["callsign"] == "DLH2061"
+    zfw = state["weights"]["zfw_kg"]
+    assert zfw == 40800 + 105 * 84 + 105 * 16
+
+    # Final loadsheet opens by itself.
+    assert wait_until(lambda: window.loadsheet_dialog is not None
+                      and window.loadsheet_dialog.isVisible())
+    text = window.loadsheet_dialog.text.toPlainText()
+    assert text.startswith("LOADSHEET FINAL")
+    assert "DLH2061" in text and f"ZERO FUEL WEIGHT        {zfw:.0f}" in text
+
+    # Details: actual ZFW and max shown.
+    cells = window.details.weight_cells["zfw_kg"]
+    assert cells[0].text() == "51,323"         # SimBrief plan
+    assert cells[2].text() == f"{zfw:,.0f}"
+    assert cells[3].text() == "58,500"
+    assert len(window.details.tank_rows) == 3
+    window.close()
+
+
+@requires_devhost
+def test_options_and_limits(qapp, devhost, tmp_settings):
+    window = make_window(devhost.port, detail_level="standard")
+    view = window.view
+    options = window.options_view
+    assert wait_until(lambda: options.isEnabled())
+    options.block_limits.setChecked(True)
+    options.fuel_rate.setValue(900)
+    assert wait_until(lambda: view.options.get("loading", {}).get(
+        "fuel_rate_kg_min") == 900)
+    assert view.options["loading"]["block_above_limits"] is True
+
+    # 40.8 t OEW + fuel above the sim MTOW of 75.5 t is refused.
+    view.pax_spin.setValue(10)
+    view.fuel_spin.set_kg(18000)
+    view.cargo_spin.set_kg(20000)
+    view.start_button.click()
+    assert wait_until(lambda: "weight limit" in
+                      window.log_view.toPlainText())
+    assert view.state.get("state") == "PLANNED"
+    assert "MTOW" in view.state["limits"]["exceeded"]
+    assert "above MTOW" in view.weights_label.text()
+
+    options.block_limits.setChecked(False)
+    assert wait_until(lambda: not view.options["loading"][
+        "block_above_limits"])
+    window.set_detail_level("simple")
+    assert not window.details.isVisible()
+    assert not view.taxi_spin.isVisible()
+    window.close()

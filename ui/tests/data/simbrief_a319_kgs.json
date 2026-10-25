@@ -1,0 +1,76 @@
+{
+ "aircraft": {
+  "base_type": "A319",
+  "icao_code": "A319",
+  "icaocode": "A319",
+  "max_passengers": "126",
+  "name": "A319-112",
+  "reg": "D-AXXX"
+ },
+ "atc": {
+  "callsign": "DLH2061"
+ },
+ "destination": {
+  "iata_code": "MUC",
+  "icao_code": "EDDM"
+ },
+ "fetch": {
+  "status": "Success",
+  "userid": "0"
+ },
+ "fuel": {
+  "alternate_burn": "1098",
+  "contingency": "642",
+  "enroute_burn": "2619",
+  "extra": "0",
+  "max_tanks": "18660",
+  "min_takeoff": "5305",
+  "plan_landing": "2686",
+  "plan_ramp": "5505",
+  "plan_takeoff": "5305",
+  "reserve": "946",
+  "taxi": "200"
+ },
+ "general": {
+  "flight_number": "2061",
+  "icao_airline": "DLH",
+  "passengers": "105"
+ },
+ "origin": {
+  "iata_code": "HAM",
+  "icao_code": "EDDH"
+ },
+ "params": {
+  "airac": "2610",
+  "ofp_layout": "LIDO",
+  "request_id": "100000000",
+  "time_generated": "1792848107",
+  "units": "kgs"
+ },
+ "times": {
+  "est_out": "1792850100",
+  "sched_off": "1792851300",
+  "sched_out": "1792850100"
+ },
+ "weights": {
+  "bag_count": "0",
+  "bag_count_actual": "0",
+  "bag_weight": "0",
+  "cargo": "0",
+  "est_ldw": "54009",
+  "est_ramp": "56828",
+  "est_tow": "56628",
+  "est_zfw": "51323",
+  "freight_added": "0",
+  "max_ldw": "62500",
+  "max_tow": "65119",
+  "max_tow_struct": "70000",
+  "max_zfw": "58500",
+  "oew": "40823",
+  "pax_count": "105",
+  "pax_count_actual": "105",
+  "pax_weight": "100",
+  "payload": "10500",
+  "tow_limit_code": "L"
+ }
+}

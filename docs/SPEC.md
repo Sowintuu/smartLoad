@@ -2,7 +2,7 @@
 
 | Item | Value |
 |---|---|
-| Document version | 0.3 (draft) |
+| Document version | 0.4 (draft) |
 | Status | For review |
 | Target simulator | X-Plane 12 (XPLM SDK 4.x) |
 | First platform | Linux x86_64; Windows and macOS later |
@@ -430,15 +430,22 @@ The engine checks, before start and continuously:
 | Check | Source | Reaction |
 |---|---|---|
 | Fuel ≤ tank capacity | sim | Clamp, warning |
-| ZFW ≤ MZFW | profile (sim value if available) | Warning; option "block" |
-| TOW ≤ MTOW | sim `acf_m_max` / profile | Warning; option "block" |
-| Pax ≤ seats | profile / ToLiss limit | Clamp, warning |
+| ZFW ≤ MZFW | profile, loadsheet (SimBrief `max_zfw`) | Warning; option "block" |
+| TOW ≤ MTOW | sim `acf_m_max`, profile, loadsheet (`max_tow`) | Warning; option "block" |
+| LAW ≤ MLW | profile, loadsheet (`max_ldw`) | Warning; option "block" |
+| Pax ≤ seats | profile / ToLiss limit: clamp. Loadsheet (`max_passengers`): warning | Clamp or warning |
 | Hold weight ≤ hold max | profile | Redistribute or clamp, warning |
 | Aircraft not moving (GS < 1 kt) | sim | Pause all operations, warning |
 | On ground | sim | No loading in the air (rejected) |
 | Engines | sim | Option: pause fuelling while engines run (default on) |
 
 All warnings are sent to the UI as events and logged.
+
+If a limit is known from both the aircraft and the loadsheet, the smaller
+value applies. TOW = ramp weight − taxi fuel, LAW = TOW − trip fuel (taxi and
+trip fuel come from the loadsheet; without them TOW = ramp weight and no LAW
+check). With the option `block_above_limits` (default off) `start` is refused
+with `limit_exceeded` while the planned (target) load exceeds a limit.
 
 ### 7.7 External changes
 
@@ -798,7 +805,7 @@ named. Unit conversion is done only in the UI.
 | `ack` / `error` | reply to a request: `ack {request}`, `error {code, message}`, both with the request `id` |
 | `options` | `{continue_when_paused, loading: {sequence, fuel_with_pax, pause_fuel_engines_running, boarding_delay_min, fuel_rate_kg_min, empty_payload_on_load, default_pax_weight_kg, default_bag_weight_kg, bags_per_pax}}`; sent after `welcome` and after every change |
 | `aircraft` | identity, adapter name, profile id/status, capabilities (chocks, gpu, per-zone pax, per-hold cargo, …), limits, tanks, zones, holds, doors |
-| `state` | overall state, operations (state, progress, ETA, blocked reason), current vs. target load per zone/hold/tank, weights (ZFW, TOW, CG if available), chocks, gpu, time factor, phase inputs (on ground, GS, park brake, engines, beacon) |
+| `state` | overall state, operations (state, progress, ETA, blocked reason), current vs. target load per zone/hold/tank, weights of current and target load, effective limits, chocks, gpu, time factor, phase inputs (on ground, GS, park brake, engines, beacon) |
 | `event` | `{level: info\|warning\|error, code, message, time}` e.g. `BOARDING_COMPLETE`, `FUEL_COMPLETE`, `LIMIT_MZFW`, `EXTERNAL_CHANGE`, `ARRIVED`, `CHOCKS_ON` |
 | `probe_result` | list of checked datarefs/commands with results |
 
@@ -823,40 +830,54 @@ After `hello` the plugin sends `welcome`, `options`, `aircraft` and `state`.
                "fuel_kg": 7800, "tanks": [3900, 0, 3900] },
   "target":  { "...": "same structure" },
   "weights": { "oew_kg": 40800, "payload_kg": 6382, "zfw_kg": 47182,
-               "fuel_kg": 7800, "total_kg": 54982, "mzfw_kg": null,
-               "mtow_kg": 75500 },
+               "fuel_kg": 7800, "total_kg": 54982, "tow_kg": 54782,
+               "law_kg": 51163 },
+  "target_weights": { "...": "same for the target load" },
+  "limits": { "mzfw_kg": 58500, "mtow_kg": 65119, "mlw_kg": 62500,
+              "fuel_capacity_kg": 18700, "seats": 126,
+              "exceeded": ["MZFW"] },
   "phase": { "on_ground": true, "groundspeed_kt": 0, "engines_running": false,
              "parking_brake": true, "beacon": false }
 }
 ```
 
 `eta_s` is in real seconds at the current time factor (`null` if nothing is
-running). Masses have 0.1 kg resolution.
+running). Masses have 0.1 kg resolution. `total_kg` is the ramp weight;
+`tow_kg` / `law_kg` are `null` without taxi / trip fuel. `limits` are the
+effective limits (7.6); `exceeded` refers to the target load (`MZFW`,
+`MTOW`, `MLW`, `SEATS`).
 
 Event codes (M1): `LOADING_STARTED`, `LOADING_COMPLETE`, `LOADING_ABORTED`,
 `UNLOADING_STARTED`, `UNLOADING_COMPLETE`, `UNLOADING_ABORTED`,
 `BOARDING_COMPLETE`, `DEBOARDING_COMPLETE`, `CARGO_LOADED`,
 `CARGO_UNLOADED`, `FUELLING_COMPLETE`, `DEFUELLING_COMPLETE`, `OP_BLOCKED`,
 `DEPARTED`, `ARRIVED`, `LIMIT_SEATS`, `LIMIT_FUEL`, `LIMIT_HOLD`,
-`LIMIT_MZFW`, `LIMIT_MTOW`.
+`LIMIT_MZFW`, `LIMIT_MTOW`, `LIMIT_MLW`.
 
 Error codes: `bad_json`, `bad_message`, `hello_required`,
 `protocol_unsupported`, `unknown_type`, `not_implemented`, `bad_value`,
 `too_many_clients`, `aircraft_not_supported`, `no_loadsheet`,
 `not_on_ground`, `aircraft_departed`, `busy_unloading`, `nothing_to_unload`,
-`invalid_state`.
+`invalid_state`, `limit_exceeded`.
 
 ### 11.5 Loadsheet object
 
 ```json
 {
   "source": "simbrief | manual",
-  "flight": { "callsign": "DLH4AB", "origin": "EDDM", "destination": "LEPA" },
   "pax": 138,
   "pax_weight_kg": 84,
   "bags": { "count": 125, "weight_kg": 15 },
   "cargo_kg": 1200,
-  "block_fuel_kg": 7800
+  "block_fuel_kg": 7800,
+  "fuel": { "taxi_kg": 200, "trip_kg": 2619 },
+  "limits": { "mzfw_kg": 58500, "mtow_kg": 65119, "mlw_kg": 62500,
+              "max_pax": 126 },
+  "flight": { "callsign": "DLH2061", "airline": "DLH", "flight_number": "2061",
+              "origin": "EDDH", "destination": "EDDM", "aircraft": "A319",
+              "registration": "D-AXXX", "ofp_id": "..." },
+  "plan": { "oew_kg": 40823, "zfw_kg": 51323, "tow_kg": 56628,
+            "law_kg": 54009 }
 }
 ```
 
@@ -864,7 +885,9 @@ Required: `pax` (0–999, whole number) and `block_fuel_kg` (0–500000).
 Optional: `pax_weight_kg` (30–200, default from the options), `bags`
 (`count` 0–2000 default `bags_per_pax` × pax, `weight_kg` 0–100 default from
 the options), `cargo_kg` (freight without bags, 0–200000, default 0),
-`source`, `flight`.
+`source`, `fuel` (taxi + trip must not exceed block fuel), `limits` (used
+as in 7.6), `flight` and `plan` (free objects up to 4 KiB, echoed back in the
+state for display and the loadsheet).
 
 Planned for the Expert view (M5): `pax_zones`, `holds` (manual
 distribution), `distribution` mode, `options.no_show_pct`.
@@ -904,14 +927,23 @@ losing data.
 - Chocks/GPU status with buttons **Place/Remove chocks** and
   **Connect/Disconnect GPU**.
 
-**Standard** (adds)
-- Pax weight / bag weight (from SimBrief or manual).
-- Bags separate from freight.
-- Per-hold and per-tank progress.
-- Sequencing options (fuel with pax on board, parallel).
-- Auto rules on/off (arrival chocks/GPU, auto-deboard, departure rules).
-- ZFW, TOW, limits check, CG if available.
-- Final loadsheet view.
+**Standard** (adds, M2)
+- Pax weight, bags (count, "auto" = bags per passenger), bag weight, taxi
+  and trip fuel.
+- Weights table: ZFW / TOW / LAW with columns Plan (SimBrief), Target,
+  Actual, Max; values above a limit in red.
+- Per-tank and per-hold progress.
+- Loading options (sequence, fuel with pax on board, latest boarding start,
+  fuel flow, pause fuelling with engines running, block above limits, empty
+  aircraft when loaded, continue while paused, standard weights, bags per
+  passenger) – stored in the plugin.
+- Window options (SimBrief weights, bag split, show final loadsheet
+  automatically) – stored in the UI settings.
+- Later (M3): auto rules on/off (arrival chocks/GPU, auto-deboard,
+  departure rules). CG when available (M4/M5).
+
+The **Loadsheet** button (and View → Loadsheet, Ctrl+L) is available on
+every level once a loadsheet exists.
 
 **Expert** (adds)
 - Per-zone passenger numbers and distribution mode.
@@ -926,8 +958,11 @@ losing data.
 ### 12.3 SimBrief
 
 - API: `https://www.simbrief.com/api/xml.fetcher.php?userid=<id>&json=1`
-  (or `username=<name>`). Pilot ID is stored in the settings.
-- Fields used (to verify against a real OFP):
+  (or `username=<name>`, used when the entry is not all digits). Pilot ID is
+  stored in the settings. Errors come as HTTP 400 with
+  `fetch.status = "Error: ..."`.
+- Fields used (verified against a real OFP, October 2026; all values are
+  strings in the JSON):
 
 | smartLoad | SimBrief JSON |
 |---|---|
@@ -937,13 +972,20 @@ losing data.
 | Bags | `weights.bag_count`, `weights.bag_weight` |
 | Freight | `weights.freight_added` |
 | Total cargo (check) | `weights.cargo` |
-| Block fuel | `fuel.plan_ramp` |
-| Planned ZFW / TOW (check) | `weights.est_zfw`, `weights.est_tow` |
-| Flight info | `atc.callsign`, `origin.icao_code`, `destination.icao_code`, `aircraft.icaocode`, `params.request_id` |
+| Block / taxi / trip fuel | `fuel.plan_ramp`, `fuel.taxi`, `fuel.enroute_burn` |
+| Planned weights | `weights.oew`, `weights.est_zfw`, `weights.est_tow`, `weights.est_ldw` |
+| Limits | `weights.max_zfw`, `weights.max_tow` (regulated), `weights.max_ldw`, `aircraft.max_passengers` |
+| Flight info | `atc.callsign`, `general.icao_airline`, `general.flight_number`, `origin.icao_code`, `destination.icao_code`, `aircraft.icao_code`, `aircraft.reg`, `params.request_id` |
 
 - Values in lbs are converted to kg.
 - Option "use SimBrief passenger/bag weights" (default on); otherwise the
-  configured standard weights are used.
+  configured standard weights and bags per passenger are used.
+- **Bag split** (option, default on): SimBrief often has `bag_count` 0 and a
+  passenger weight that includes the bags (e.g. 100 kg). smartLoad then
+  uses the standard passenger weight (84 kg) and `bags_per_pax` × pax bags
+  carrying the rest (16 kg each), so the payload stays as planned but bags
+  are loaded into the holds.
+- The OFP values only fill the form; all fields stay editable.
 - Warning if the SimBrief aircraft type does not match the loaded aircraft.
 - Errors (no network, wrong ID, no OFP) are shown in the UI; nothing is sent
   to the plugin in that case.
@@ -951,8 +993,22 @@ losing data.
 ### 12.4 UI settings
 
 Stored in `~/.config/smartLoad/settings.json` (platform-specific directory on
-Windows/macOS): plugin host/port, SimBrief ID, units, detail level, default
-weights, window geometry, last loadsheet.
+Windows/macOS): plugin host/port, SimBrief ID, units, detail level, always
+on top, window geometry, `use_simbrief_weights`, `split_simbrief_bags`,
+`show_loadsheet_on_complete`. Default weights live in the plugin options.
+
+### 12.5 Loadsheet
+
+Airline style (EDP/ACARS layout), monospace, copyable, in a separate
+window. **PRELIMINARY** (planned load) before loading is complete,
+**FINAL** (actual load) in `LOADED`/`DEPARTED`. Opens automatically on
+`LOADING_COMPLETE` (option). Content: flight, route, registration, type,
+date and time (UTC); load in compartments per hold; passengers per zone;
+total traffic load; DOW; ZFW, take-off fuel, TOW, trip fuel, LAW with their
+maximums; underload = min(MZFW + TOF, MTOW, MLW + trip) − TOW with the
+limiting maximum marked `L`; pax/bag/freight counts, block and taxi fuel,
+standard weights; a warning line if a limit is exceeded. Weights in kg or
+lb as selected in the UI.
 
 ---
 
@@ -982,6 +1038,7 @@ weights, window geometry, last loadsheet.
     "sequence": "realistic",
     "fuel_with_pax": true,
     "pause_fuel_engines_running": true,
+    "block_above_limits": false,
     "boarding_delay_min": 10,
     "fuel_rate_kg_min": 600,
     "empty_payload_on_load": true,
@@ -1093,7 +1150,7 @@ Checklist (to be expanded into `docs/TESTPLAN.md`):
 |---|---|---|
 | M0 | Repo skeleton, CMake build, plugin loads/unloads, logging, TCP server with `hello`/`welcome`, Python UI connects. Fake plugin server. | done |
 | M1 | Generic adapter, loading engine (pax/cargo/fuel), state machine (incl. departure/arrival detection), time factor, Simple view. | done |
-| M2 | SimBrief import, Standard view, final loadsheet, limits. | |
+| M2 | SimBrief import, Standard view, final loadsheet, limits. | done |
 | M3 | Ground services (chocks/GPU, auto-deboard), commands, published datarefs. | |
 | M4 | ToLiss adapter + A319/A346 profiles (candidate datarefs), dataref probe, profile export. | |
 | M5 | Expert view, zones/doors/holds details, payload stations, external change detection. | |

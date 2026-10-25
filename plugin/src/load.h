@@ -59,11 +59,46 @@ typedef struct sl_loadsheet {
     double bag_weight_kg;
     double cargo_kg;
     double block_fuel_kg;
+    double taxi_fuel_kg;  /* for TOW, 0 = unknown */
+    double trip_fuel_kg;  /* for LAW, 0 = unknown */
+    /* Limits from the flight plan (e.g. SimBrief), 0 = unknown */
+    double mzfw_kg;
+    double mtow_kg;
+    double mlw_kg;
+    int max_pax;
     char source[16];
     char callsign[16];
     char origin[8];
     char destination[8];
 } sl_loadsheet;
+
+/* Weights of a load. ramp = zfw + fuel, tow = ramp - taxi, law = tow - trip */
+typedef struct sl_weights {
+    double oew;
+    double payload;
+    double zfw;
+    double fuel;
+    double ramp;
+    double tow;
+    double law;
+} sl_weights;
+
+/* Effective limits (smallest known value of aircraft and loadsheet). */
+typedef struct sl_limits {
+    double mzfw_kg;  /* 0 = unknown */
+    double mtow_kg;
+    double mlw_kg;
+    double fuel_capacity_kg;
+    int seats;
+} sl_limits;
+
+/* Exceeded limits (bit mask). */
+enum {
+    SL_LIMIT_MZFW = 1 << 0,
+    SL_LIMIT_MTOW = 1 << 1,
+    SL_LIMIT_MLW = 1 << 2,
+    SL_LIMIT_SEATS = 1 << 3
+};
 
 /* Warnings found while distributing a loadsheet (bit mask). */
 enum {
@@ -90,6 +125,18 @@ double sl_layout_fuel_capacity(const sl_layout *layout);
  */
 int sl_load_distribute(const sl_loadsheet *sheet, const sl_layout *layout,
                        sl_load *target);
+
+/* sheet may be NULL (aircraft limits only). */
+void sl_limits_effective(const sl_layout *layout, const sl_loadsheet *sheet,
+                         sl_limits *out);
+
+/* sheet may be NULL (no taxi / trip fuel). */
+void sl_weights_compute(const sl_load *load, const sl_layout *layout,
+                        double pax_weight_kg, double bag_weight_kg,
+                        const sl_loadsheet *sheet, sl_weights *out);
+
+/* Returns SL_LIMIT_* bits for weights and pax above the limits. */
+int sl_limits_exceeded(const sl_weights *w, int pax, const sl_limits *lim);
 
 /*
  * Splits total into n (<= SL_MAX_PARTS) integer parts proportional to
