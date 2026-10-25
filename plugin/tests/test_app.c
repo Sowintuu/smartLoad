@@ -397,6 +397,22 @@ static void tick(sl_app *app, sl_sim_mock *mock, double seconds)
     }
 }
 
+/* Ticks until the first passengers are aboard (rates are random). */
+static int tick_until_boarding(sl_app *app, sl_sim_mock *mock)
+{
+    sl_status st;
+    double t;
+
+    for (t = 0.0; t < 300.0; t += 0.5) {
+        tick(app, mock, 0.5);
+        sl_app_status(app, &st);
+        if (st.pax_on_board > 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 #define GPU_REF "sim/cockpit/electrical/gpu_on"
 #define BRAKE_REF "sim/flightmodel/controls/parkbrake"
 #define BEACON_REF "sim/cockpit2/switches/beacon_on"
@@ -744,7 +760,7 @@ static void test_doors_and_distribution(void)
     CHECK(sl_sim_mock_get(&mock, CARGO_MODE, 1) == 0.0f);
 
     /* The user closes L1 during boarding: boarding waits. */
-    tick(app, &mock, 45.0);
+    CHECK(tick_until_boarding(app, &mock));
     sl_app_status(app, &st);
     CHECK(st.pax_on_board > 0 && st.pax_on_board < 100);
     sl_sim_mock_set(&mock, "AirbusFBW/PaxDoorArray", 0, 0.0f);
@@ -799,7 +815,7 @@ static void test_external_changes(void)
                          "{\"type\":\"set_time_factor\",\"id\":2,"
                          "\"payload\":{\"factor\":10}}\n")));
     CHECK(is_ack(request(&c, app, "{\"type\":\"start\",\"id\":3}\n")));
-    tick(app, &mock, 50.0);
+    CHECK(tick_until_boarding(app, &mock));
     sl_app_status(app, &st);
     CHECK(st.pax_on_board > 0 && st.state == SL_STATE_LOADING);
     sl_sim_mock_set(&mock, FIXED_REF, 0, 0.0f);
@@ -825,7 +841,7 @@ static void test_external_changes(void)
                          "{\"type\":\"set_time_factor\",\"id\":2,"
                          "\"payload\":{\"factor\":10}}\n")));
     CHECK(is_ack(request(&c, app, "{\"type\":\"start\",\"id\":3}\n")));
-    tick(app, &mock, 50.0);
+    CHECK(tick_until_boarding(app, &mock));
     sl_app_status(app, &st);
     CHECK(st.pax_on_board > 0 && st.state == SL_STATE_LOADING);
     sl_sim_mock_set(&mock, "AirbusFBW/NoPax", 0, 50.0f);
