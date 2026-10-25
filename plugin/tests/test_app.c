@@ -743,7 +743,7 @@ static void test_doors_and_distribution(void)
     sl_sim_mock_set(&mock, "AirbusFBW/PaxDoorArray", 0, 0.0f);
     tick(app, &mock, 1.0);
     msg = get_state(&c, app);
-    CHECK(op_blocked_by(msg, "pax", "door closed"));
+    CHECK(op_blocked_by(msg, "pax", "waiting for door"));
     cJSON_Delete(msg);
     sl_sim_mock_set(&mock, "AirbusFBW/PaxDoorArray", 0, 1.0f);
     tick(app, &mock, 0.5);

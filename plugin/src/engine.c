@@ -21,7 +21,7 @@
 
 static const char *const k_blocked_moving = "aircraft moving";
 static const char *const k_blocked_engines = "engines running";
-static const char *const k_blocked_door = "door closed";
+static const char *const k_blocked_door = "waiting for door";
 
 void sl_engine_default_options(sl_engine_options *opt)
 {

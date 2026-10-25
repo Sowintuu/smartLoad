@@ -410,7 +410,7 @@ static void test_doors(void)
     CHECK(sl_load_pax(&e.current, &e.layout) == 0);
     CHECK(sl_load_cargo(&e.current, &e.layout) == 0.0);
     CHECK(e.ops[SL_OP_PAX].blocked != NULL
-          && strcmp(e.ops[SL_OP_PAX].blocked, "door closed") == 0);
+          && strcmp(e.ops[SL_OP_PAX].blocked, "waiting for door") == 0);
     CHECK(e.ops[SL_OP_CARGO].blocked != NULL);
     /* A closed door is no reason to keep "Finish now" from working. */
     CHECK(e.ops[SL_OP_PAX].status == SL_OP_SETUP);

@@ -59837,3 +59837,9 @@ d| 4.x | ❌→✅ Generic GPU: the A330 resets `sim/cockpit/electrical/gpu_on` 
 | – | Note: restarting X-Plane while the old process still holds port 8086 leaves the Web API off; wait for the process to end. |
 | probe | ✅ protocol `probe` on the A319: 31 items, 0 missing (int arrays read); `export_profile` → `exports/a319.json`, valid. Menu items not clicked (no GUI access). |
 | – | Restart note: closed Web API connections keep port 8086 in TIME_WAIT for ~60 s; X-Plane started earlier shows a "port unavailable" alert and runs without Web API. |
+
+### Session 3 – 2026-10-25, M5 doors
+
+| # | Result |
+|---|---|
+| doors | ✅ ToLiss A319: at load all door modes CLOSE (AUTO taken over); 10× loading: L1 + FWD/AFT cargo open, cargo waits until the doors are open, boarding via L1; doors close 1–3 sim min after the work. Door index 1 = R1 (seen by the user). |

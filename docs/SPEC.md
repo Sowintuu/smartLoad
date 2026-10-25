@@ -331,7 +331,7 @@ Each operation (passengers, cargo, fuel) has its own small state:
 `idle → waiting → setup → running → done`. *waiting* = not its turn yet
 (sequence, 7.1); *setup* = doors opening / loaders positioning / fuel truck
 connecting. In addition, an operation can be **blocked** with a reason
-("aircraft moving", "engines running", later "door closed"); it continues
+("aircraft moving", "engines running", "waiting for door"); it continues
 automatically when the reason is gone.
 
 ---
@@ -376,7 +376,7 @@ Model:
   main flow and a tail of late passengers.
 - If the aircraft provides a door-open dataref (profile), boarding through a
   door only runs while that door is open; otherwise the operation shows
-  `BLOCKED: door closed`.
+  `blocked: waiting for door`.
 - Each boarded passenger adds `pax_weight` to the zone's weight.
 
 Expert options:
@@ -507,9 +507,9 @@ the A319), cargo FWD, AFT; modes 0 close, 1 auto, 2 open.
   the holds whose load changes, all cargo doors if a hold has none) and
   closes 1–3 min (pax) / 0.5–2 min (cargo) after it is no longer needed, in
   simulated time. All doors close when the aircraft departs.
-- **Gating:** an operation in setup or running waits ("blocked: door
-  closed") while all of its doors are known to be closed, e.g. when the
-  user closes a door; smartLoad does not reopen it. Doors without a known
+- **Gating:** an operation in setup or running waits ("blocked: waiting
+  for door") while all of its doors are not open (still opening, or closed
+  by the user: smartLoad does not reopen it). Doors without a known
   state do not block.
 - Generic aircraft: doors only from a profile, using
   `sim/cockpit2/switches/door_open[index]` and
