@@ -50,6 +50,7 @@ class PluginConnection(QObject):
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._try_connect)
         self._active = False
+        self._pending = {}  # request id -> reply callback
 
     @property
     def state(self):
@@ -79,11 +80,17 @@ class PluginConnection(QObject):
         self._socket.abort()
         self._set_state(ConnectionState.DISCONNECTED)
 
-    def send(self, msg_type, payload=None):
-        """Send a message. Returns its id, or None if not connected."""
+    def send(self, msg_type, payload=None, on_reply=None):
+        """Send a message. Returns its id, or None if not connected.
+
+        on_reply(message) is called with the plugin's answer to this
+        request (an "ack", "error" or other message carrying the id).
+        """
         if self._socket.state() != QAbstractSocket.ConnectedState:
             return None
         msg_id = next(self._ids)
+        if on_reply is not None:
+            self._pending[msg_id] = on_reply
         self._socket.write(encode(msg_type, payload, msg_id))
         return msg_id
 
@@ -92,6 +99,10 @@ class PluginConnection(QObject):
     def _set_state(self, state):
         if state is not ConnectionState.CONNECTED:
             self._welcome = None
+        if state in (ConnectionState.CONNECTING,
+                     ConnectionState.DISCONNECTED):
+            # Replies to these requests will never arrive.
+            self._pending.clear()
         if state is not self._state:
             self._state = state
             self.state_changed.emit(state)
@@ -149,4 +160,7 @@ class PluginConnection(QObject):
                 return
             if code == "too_many_clients":
                 self.problem.emit(text)
+        callback = self._pending.pop(message.get("id"), None)
+        if callback is not None:
+            callback(message)
         self.message_received.emit(message)

@@ -5,15 +5,24 @@
  */
 #include "app.h"
 
+#include "adapter.h"
 #include "cJSON.h"
 #include "log.h"
 #include "net.h"
+#include "turn.h"
 
+#include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* Seconds between attempts to open the server port after a failure. */
 #define SL_NET_RETRY_S 10.0
+#define SL_MAX_PAX 999
+#define SL_MAX_BAGS 2000
+#define SL_MAX_CARGO_KG 200000.0
+#define SL_MAX_FUEL_KG 500000.0
 
 typedef struct sl_app_client {
     int id;        /* 0 = slot unused */
@@ -23,11 +32,17 @@ typedef struct sl_app_client {
 
 struct sl_app {
     sl_config cfg;
+    char cfg_path[1024];
     sl_sim_io sim;
     sl_net *net;
     double net_retry_in;
     double push_in;
     sl_aircraft_info aircraft;
+    sl_adapter *adapter;
+    int adapter_ok;
+    sl_layout layout;
+    sl_turn turn;
+    sl_phase phase;
     sl_app_client clients[SL_NET_MAX_CLIENTS];
 };
 
@@ -102,6 +117,31 @@ static void send_error(sl_app *app, int client_id, const cJSON *req_id,
     send_msg(app, client_id, "error", payload, req_id);
 }
 
+static void send_ack(sl_app *app, int client_id, const cJSON *req_id,
+                     const char *request)
+{
+    cJSON *payload = cJSON_CreateObject();
+
+    cJSON_AddStringToObject(payload, "request", request);
+    send_msg(app, client_id, "ack", payload, req_id);
+}
+
+/* Masses with 0.1 kg resolution keep the messages short. */
+static void add_kg(cJSON *obj, const char *key, double kg)
+{
+    cJSON_AddNumberToObject(obj, key, round(kg * 10.0) / 10.0);
+}
+
+/* Adds kg, or null if 0 (unknown). */
+static void add_kg_or_null(cJSON *obj, const char *key, double kg)
+{
+    if (kg > 0.0) {
+        add_kg(obj, key, kg);
+    } else {
+        cJSON_AddNullToObject(obj, key);
+    }
+}
+
 /* ---- payload builders --------------------------------------------------- */
 
 static cJSON *welcome_payload(const sl_app *app)
@@ -123,23 +163,170 @@ static cJSON *welcome_payload(const sl_app *app)
 
 static cJSON *aircraft_payload(const sl_app *app)
 {
+    const sl_layout *l = &app->layout;
     cJSON *p = cJSON_CreateObject();
+    cJSON *list;
+    cJSON *limits;
+    int i;
 
     cJSON_AddStringToObject(p, "icao", app->aircraft.icao);
     cJSON_AddStringToObject(p, "author", app->aircraft.author);
     cJSON_AddStringToObject(p, "description", app->aircraft.description);
     cJSON_AddStringToObject(p, "acf_file", app->aircraft.acf_file);
     cJSON_AddStringToObject(p, "acf_path", app->aircraft.acf_path);
-    /* Adapters and profiles arrive in M1/M4. */
-    cJSON_AddStringToObject(p, "adapter", "none");
+    cJSON_AddStringToObject(p, "adapter",
+                            app->adapter != NULL ? app->adapter->name
+                                                 : "none");
+    cJSON_AddBoolToObject(p, "supported", app->adapter_ok);
+    /* Profiles arrive in M4. */
     cJSON_AddNullToObject(p, "profile");
     cJSON_AddObjectToObject(p, "capabilities");
+
+    list = cJSON_AddArrayToObject(p, "zones");
+    for (i = 0; i < l->n_zones; i++) {
+        cJSON *z = cJSON_CreateObject();
+        cJSON_AddStringToObject(z, "name", l->zones[i].name);
+        if (l->zones[i].seats > 0) {
+            cJSON_AddNumberToObject(z, "seats", l->zones[i].seats);
+        } else {
+            cJSON_AddNullToObject(z, "seats");
+        }
+        cJSON_AddItemToArray(list, z);
+    }
+    list = cJSON_AddArrayToObject(p, "holds");
+    for (i = 0; i < l->n_holds; i++) {
+        cJSON *h = cJSON_CreateObject();
+        cJSON_AddStringToObject(h, "name", l->holds[i].name);
+        add_kg_or_null(h, "max_kg", l->holds[i].max_kg);
+        cJSON_AddItemToArray(list, h);
+    }
+    list = cJSON_AddArrayToObject(p, "tanks");
+    for (i = 0; i < l->n_tanks; i++) {
+        cJSON *t = cJSON_CreateObject();
+        cJSON_AddStringToObject(t, "name", l->tanks[i].name);
+        add_kg(t, "capacity_kg", l->tanks[i].capacity_kg);
+        cJSON_AddItemToArray(list, t);
+    }
+    limits = cJSON_AddObjectToObject(p, "limits");
+    add_kg_or_null(limits, "oew_kg", l->oew_kg);
+    add_kg_or_null(limits, "mzfw_kg", l->mzfw_kg);
+    add_kg_or_null(limits, "mtow_kg", l->mtow_kg);
+    add_kg(limits, "fuel_capacity_kg", sl_layout_fuel_capacity(l));
+    if (sl_layout_seats(l) > 0) {
+        cJSON_AddNumberToObject(limits, "seats", sl_layout_seats(l));
+    } else {
+        cJSON_AddNullToObject(limits, "seats");
+    }
     return p;
+}
+
+static cJSON *load_json(const sl_load *load, const sl_layout *l)
+{
+    cJSON *o = cJSON_CreateObject();
+    cJSON *list;
+    int i;
+
+    cJSON_AddNumberToObject(o, "pax", sl_load_pax(load, l));
+    list = cJSON_AddArrayToObject(o, "pax_zones");
+    for (i = 0; i < l->n_zones; i++) {
+        cJSON_AddItemToArray(list, cJSON_CreateNumber(load->pax[i]));
+    }
+    cJSON_AddNumberToObject(o, "bags", sl_load_bags(load, l));
+    add_kg(o, "cargo_kg", sl_load_cargo(load, l));
+    list = cJSON_AddArrayToObject(o, "holds");
+    for (i = 0; i < l->n_holds; i++) {
+        cJSON *h = cJSON_CreateObject();
+        cJSON_AddNumberToObject(h, "bags", load->bags[i]);
+        add_kg(h, "cargo_kg", load->cargo_kg[i]);
+        cJSON_AddItemToArray(list, h);
+    }
+    add_kg(o, "fuel_kg", sl_load_fuel(load, l));
+    list = cJSON_AddArrayToObject(o, "tanks");
+    for (i = 0; i < l->n_tanks; i++) {
+        cJSON_AddItemToArray(
+            list, cJSON_CreateNumber(round(load->fuel_kg[i] * 10.0) / 10.0));
+    }
+    return o;
+}
+
+static cJSON *loadsheet_json(const sl_loadsheet *s)
+{
+    cJSON *o = cJSON_CreateObject();
+    cJSON *bags;
+    cJSON *flight;
+
+    cJSON_AddStringToObject(o, "source", s->source);
+    cJSON_AddNumberToObject(o, "pax", s->pax);
+    add_kg(o, "pax_weight_kg", s->pax_weight_kg);
+    bags = cJSON_AddObjectToObject(o, "bags");
+    cJSON_AddNumberToObject(bags, "count", s->bags);
+    add_kg(bags, "weight_kg", s->bag_weight_kg);
+    add_kg(o, "cargo_kg", s->cargo_kg);
+    add_kg(o, "block_fuel_kg", s->block_fuel_kg);
+    flight = cJSON_AddObjectToObject(o, "flight");
+    cJSON_AddStringToObject(flight, "callsign", s->callsign);
+    cJSON_AddStringToObject(flight, "origin", s->origin);
+    cJSON_AddStringToObject(flight, "destination", s->destination);
+    return o;
+}
+
+/* Converts simulated seconds into real seconds at the current factor. */
+static double real_seconds(const sl_turn *t, double sim_s)
+{
+    return t->time_factor > 0 ? sim_s / t->time_factor : 0.0;
+}
+
+static cJSON *ops_json(const sl_app *app, double *eta_total)
+{
+    const sl_engine *e = &app->turn.engine;
+    cJSON *ops = cJSON_CreateObject();
+    int k;
+
+    *eta_total = -1.0;
+    for (k = 0; k < SL_OP_COUNT; k++) {
+        const sl_op *op = &e->ops[k];
+        cJSON *o = cJSON_AddObjectToObject(ops, sl_op_kind_name(k));
+        double eta = sl_engine_eta(e, (sl_op_kind)k);
+
+        cJSON_AddStringToObject(o, "status", sl_op_status_name(op->status));
+        cJSON_AddStringToObject(o, "direction",
+                                op->direction > 0
+                                    ? "load"
+                                    : (op->direction < 0 ? "unload"
+                                                         : "none"));
+        cJSON_AddNumberToObject(
+            o, "progress",
+            round(sl_engine_progress(e, (sl_op_kind)k) * 1000.0) / 1000.0);
+        if (eta >= 0.0) {
+            double real = real_seconds(&app->turn, eta);
+            cJSON_AddNumberToObject(o, "eta_s", round(real));
+            if (real > *eta_total) {
+                *eta_total = real;
+            }
+        } else {
+            cJSON_AddNullToObject(o, "eta_s");
+        }
+        if (op->blocked != NULL && op->status != SL_OP_IDLE
+            && op->status != SL_OP_DONE) {
+            cJSON_AddStringToObject(o, "blocked", op->blocked);
+        } else {
+            cJSON_AddNullToObject(o, "blocked");
+        }
+    }
+    return ops;
 }
 
 static cJSON *state_payload(const sl_app *app)
 {
+    const sl_turn *t = &app->turn;
+    const sl_engine *e = &t->engine;
+    const sl_layout *l = &e->layout;
     cJSON *p = cJSON_CreateObject();
+    cJSON *w;
+    cJSON *ph;
+    double eta;
+    double payload;
+    double fuel;
     int paused = app->sim.is_paused != NULL
                      ? app->sim.is_paused(app->sim.ctx)
                      : 0;
@@ -147,11 +334,137 @@ static cJSON *state_payload(const sl_app *app)
                           ? app->sim.sim_time(app->sim.ctx)
                           : 0.0;
 
-    cJSON_AddStringToObject(p, "state", "IDLE");
+    cJSON_AddStringToObject(p, "state", sl_state_name(t->state));
+    cJSON_AddBoolToObject(p, "paused", sl_turn_paused(t));
+    cJSON_AddNumberToObject(p, "time_factor", t->time_factor);
     cJSON_AddBoolToObject(p, "sim_paused", paused);
-    cJSON_AddNumberToObject(p, "sim_time", sim_time);
+    cJSON_AddNumberToObject(p, "sim_time", round(sim_time * 10.0) / 10.0);
     cJSON_AddNumberToObject(p, "clients", sl_net_client_count(app->net));
+
+    if (t->has_sheet) {
+        cJSON_AddItemToObject(p, "loadsheet", loadsheet_json(&t->sheet));
+    } else {
+        cJSON_AddNullToObject(p, "loadsheet");
+    }
+    cJSON_AddBoolToObject(p, "loadsheet_pending", t->sheet_pending);
+
+    cJSON_AddItemToObject(p, "ops", ops_json(app, &eta));
+    if (eta >= 0.0) {
+        cJSON_AddNumberToObject(p, "eta_s", round(eta));
+    } else {
+        cJSON_AddNullToObject(p, "eta_s");
+    }
+    cJSON_AddItemToObject(p, "current", load_json(&e->current, l));
+    cJSON_AddItemToObject(p, "target", load_json(&e->target, l));
+
+    payload = sl_load_payload(&e->current, l, e->pax_weight_kg,
+                              e->bag_weight_kg);
+    fuel = sl_load_fuel(&e->current, l);
+    w = cJSON_AddObjectToObject(p, "weights");
+    add_kg_or_null(w, "oew_kg", l->oew_kg);
+    add_kg(w, "payload_kg", payload);
+    add_kg(w, "zfw_kg", l->oew_kg + payload);
+    add_kg(w, "fuel_kg", fuel);
+    add_kg(w, "total_kg", l->oew_kg + payload + fuel);
+    add_kg_or_null(w, "mzfw_kg", l->mzfw_kg);
+    add_kg_or_null(w, "mtow_kg", l->mtow_kg);
+
+    ph = cJSON_AddObjectToObject(p, "phase");
+    cJSON_AddBoolToObject(ph, "on_ground", app->phase.on_ground);
+    cJSON_AddNumberToObject(
+        ph, "groundspeed_kt",
+        round(app->phase.groundspeed_ms / SL_KT_TO_MS * 10.0) / 10.0);
+    cJSON_AddBoolToObject(ph, "engines_running", app->phase.engines_running);
+    cJSON_AddBoolToObject(ph, "parking_brake", app->phase.parking_brake);
+    cJSON_AddBoolToObject(ph, "beacon", app->phase.beacon);
     return p;
+}
+
+static void broadcast_state(sl_app *app)
+{
+    broadcast_msg(app, "state", state_payload(app));
+}
+
+/* ---- events ------------------------------------------------------------- */
+
+static void on_event(void *user, sl_log_level level, const char *code,
+                     const char *message)
+{
+    sl_app *app = user;
+    cJSON *p = cJSON_CreateObject();
+    const char *lvl = level >= SL_LOG_ERROR
+                          ? "error"
+                          : (level == SL_LOG_WARN ? "warning" : "info");
+
+    cJSON_AddStringToObject(p, "level", lvl);
+    cJSON_AddStringToObject(p, "code", code);
+    cJSON_AddStringToObject(p, "message", message);
+    cJSON_AddNumberToObject(p, "time", (double)time(NULL));
+    broadcast_msg(app, "event", p);
+}
+
+/* ---- aircraft ----------------------------------------------------------- */
+
+static void write_load(sl_app *app)
+{
+    sl_engine *e = &app->turn.engine;
+
+    if (!app->adapter_ok) {
+        return;
+    }
+    app->adapter->write_load(app->adapter, &app->layout, e->current.fuel_kg,
+                             sl_load_payload(&e->current, &app->layout,
+                                             e->pax_weight_kg,
+                                             e->bag_weight_kg));
+    e->load_changed = 0;
+}
+
+static void setup_aircraft(sl_app *app)
+{
+    double fuel[SL_MAX_TANKS] = {0};
+    double payload = 0.0;
+    sl_load current;
+    int parked;
+    int i;
+
+    memset(&app->aircraft, 0, sizeof(app->aircraft));
+    if (app->sim.aircraft_info != NULL) {
+        app->sim.aircraft_info(app->sim.ctx, &app->aircraft);
+    }
+    SL_INFO("aircraft: '%s' (%s) by '%s', file %s", app->aircraft.description,
+            app->aircraft.icao, app->aircraft.author, app->aircraft.acf_file);
+
+    app->adapter = sl_adapter_generic(&app->sim);
+    app->adapter_ok = app->adapter->init(app->adapter, &app->layout) == 0;
+    sl_turn_init(&app->turn, &app->layout, &app->cfg.turn,
+                 (unsigned long long)time(NULL), on_event, app);
+    sl_turn_set_time_factor(&app->turn, 1);
+    memset(&app->phase, 0, sizeof(app->phase));
+    memset(&current, 0, sizeof(current));
+    if (!app->adapter_ok) {
+        SL_ERROR("aircraft not supported, loading disabled");
+        return;
+    }
+
+    app->adapter->read_phase(app->adapter, &app->phase);
+    app->adapter->read_load(app->adapter, &app->layout, fuel, &payload);
+    for (i = 0; i < app->layout.n_tanks; i++) {
+        current.fuel_kg[i] = fuel[i];
+    }
+    parked = app->phase.on_ground && !app->phase.engines_running;
+    if (parked && app->cfg.empty_payload_on_load) {
+        if (payload > 0.0) {
+            SL_INFO("removing %.0f kg payload, aircraft starts empty",
+                    payload);
+        }
+    } else if (payload > 0.0) {
+        /* Unknown mix of pax and cargo: count it as freight. */
+        current.cargo_kg[0] = payload;
+    }
+    app->turn.engine.pax_weight_kg = app->cfg.default_pax_weight_kg;
+    app->turn.engine.bag_weight_kg = app->cfg.default_bag_weight_kg;
+    sl_turn_reset(&app->turn, &current, &app->phase);
+    write_load(app);
 }
 
 /* ---- client table ------------------------------------------------------- */
@@ -187,6 +500,160 @@ static void on_conn(void *user, int client_id, int connected)
     }
 }
 
+/* ---- request parsing ---------------------------------------------------- */
+
+/*
+ * Reads an optional number in [lo, hi]. Returns 0 if ok (out unchanged when
+ * missing), -1 if invalid (err filled).
+ */
+static int opt_number(const cJSON *obj, const char *key, double lo,
+                      double hi, double *out, char *err, size_t err_size)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(obj, key);
+
+    if (item == NULL || cJSON_IsNull(item)) {
+        return 0;
+    }
+    if (!cJSON_IsNumber(item) || item->valuedouble < lo
+        || item->valuedouble > hi) {
+        snprintf(err, err_size, "'%s' must be a number from %g to %g", key,
+                 lo, hi);
+        return -1;
+    }
+    *out = item->valuedouble;
+    return 0;
+}
+
+static void opt_string(const cJSON *obj, const char *key, char *out,
+                       size_t size)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(obj, key);
+
+    if (cJSON_IsString(item)) {
+        snprintf(out, size, "%s", item->valuestring);
+    }
+}
+
+static int parse_loadsheet(const sl_app *app, const cJSON *p,
+                           sl_loadsheet *s, char *err, size_t err_size)
+{
+    const cJSON *bags = cJSON_GetObjectItemCaseSensitive(p, "bags");
+    const cJSON *flight = cJSON_GetObjectItemCaseSensitive(p, "flight");
+    double pax = -1.0;
+    double fuel = -1.0;
+    double bag_count = -1.0;
+
+    memset(s, 0, sizeof(*s));
+    s->pax_weight_kg = app->cfg.default_pax_weight_kg;
+    s->bag_weight_kg = app->cfg.default_bag_weight_kg;
+    snprintf(s->source, sizeof(s->source), "manual");
+
+    if (opt_number(p, "pax", 0, SL_MAX_PAX, &pax, err, err_size) != 0
+        || opt_number(p, "pax_weight_kg", 30, 200, &s->pax_weight_kg, err,
+                      err_size) != 0
+        || opt_number(p, "cargo_kg", 0, SL_MAX_CARGO_KG, &s->cargo_kg, err,
+                      err_size) != 0
+        || opt_number(p, "block_fuel_kg", 0, SL_MAX_FUEL_KG, &fuel, err,
+                      err_size) != 0) {
+        return -1;
+    }
+    if (pax < 0.0 || fuel < 0.0) {
+        snprintf(err, err_size, "'pax' and 'block_fuel_kg' are required");
+        return -1;
+    }
+    if (pax != floor(pax)) {
+        snprintf(err, err_size, "'pax' must be a whole number");
+        return -1;
+    }
+    if (bags != NULL && !cJSON_IsNull(bags)) {
+        if (!cJSON_IsObject(bags)
+            || opt_number(bags, "count", 0, SL_MAX_BAGS, &bag_count, err,
+                          err_size) != 0
+            || opt_number(bags, "weight_kg", 0, 100, &s->bag_weight_kg, err,
+                          err_size) != 0) {
+            if (err[0] == '\0') {
+                snprintf(err, err_size, "'bags' must be an object");
+            }
+            return -1;
+        }
+        if (bag_count >= 0.0 && bag_count != floor(bag_count)) {
+            snprintf(err, err_size, "'bags.count' must be a whole number");
+            return -1;
+        }
+    }
+    s->pax = (int)pax;
+    s->bags = bag_count >= 0.0
+                  ? (int)bag_count
+                  : (int)floor(pax * app->cfg.bags_per_pax + 0.5);
+    s->block_fuel_kg = fuel;
+    opt_string(p, "source", s->source, sizeof(s->source));
+    if (cJSON_IsObject(flight)) {
+        opt_string(flight, "callsign", s->callsign, sizeof(s->callsign));
+        opt_string(flight, "origin", s->origin, sizeof(s->origin));
+        opt_string(flight, "destination", s->destination,
+                   sizeof(s->destination));
+    }
+    return 0;
+}
+
+/* Returns the op mask, or -1 if invalid. */
+static int parse_ops(const cJSON *p)
+{
+    const cJSON *ops = cJSON_GetObjectItemCaseSensitive(p, "ops");
+    const cJSON *item;
+    int mask = 0;
+
+    if (ops == NULL || cJSON_IsNull(ops)
+        || (cJSON_IsString(ops) && strcmp(ops->valuestring, "all") == 0)) {
+        return SL_OPS_ALL;
+    }
+    if (!cJSON_IsArray(ops)) {
+        return -1;
+    }
+    cJSON_ArrayForEach(item, ops)
+    {
+        int k;
+        int found = 0;
+        if (!cJSON_IsString(item)) {
+            return -1;
+        }
+        for (k = 0; k < SL_OP_COUNT; k++) {
+            if (strcmp(item->valuestring, sl_op_kind_name(k)) == 0) {
+                mask |= SL_OP_BIT(k);
+                found = 1;
+            }
+        }
+        if (!found) {
+            return -1;
+        }
+    }
+    return mask != 0 ? mask : -1;
+}
+
+static const char *turn_error_text(const char *code)
+{
+    static const struct {
+        const char *code;
+        const char *text;
+    } texts[] = {
+        {"no_loadsheet", "No loadsheet set"},
+        {"not_on_ground", "The aircraft is not on the ground"},
+        {"aircraft_departed",
+         "The aircraft has departed; this is possible after arrival"},
+        {"busy_unloading", "Deboarding is in progress"},
+        {"nothing_to_unload", "There is nothing to unload"},
+        {"invalid_state", "Not possible in the current state"},
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(texts) / sizeof(texts[0]); i++) {
+        if (strcmp(texts[i].code, code) == 0) {
+            return texts[i].text;
+        }
+    }
+    return code;
+}
+
 /* ---- dispatch ----------------------------------------------------------- */
 
 static void handle_hello(sl_app *app, sl_app_client *c, const cJSON *req_id,
@@ -211,23 +678,115 @@ static void handle_hello(sl_app *app, sl_app_client *c, const cJSON *req_id,
     SL_INFO("protocol: client %d is '%s', protocol %d", c->id,
             cJSON_IsString(name) ? name->valuestring : "?", c->protocol);
     send_msg(app, c->id, "welcome", welcome_payload(app), req_id);
+    send_msg(app, c->id, "options", sl_config_options_json(&app->cfg), NULL);
     send_msg(app, c->id, "aircraft", aircraft_payload(app), NULL);
     send_msg(app, c->id, "state", state_payload(app), NULL);
 }
 
-/* Message types of later milestones; answered with not_implemented. */
-static const char *const k_planned_types[] = {
+static void handle_set_options(sl_app *app, int client_id,
+                               const cJSON *req_id, const cJSON *payload)
+{
+    sl_config cfg = app->cfg;
+    int bad = sl_config_apply(&cfg, payload);
+
+    if (bad != 0) {
+        send_error(app, client_id, req_id, "bad_value",
+                   "Invalid option value (see smartLoad.log)");
+        return;
+    }
+    /* Only loading options can be changed from the UI. */
+    cfg.port = app->cfg.port;
+    cfg.allow_lan = app->cfg.allow_lan;
+    cfg.state_push_hz = app->cfg.state_push_hz;
+    cfg.log_level = app->cfg.log_level;
+    app->cfg = cfg;
+    sl_turn_set_options(&app->turn, &cfg.turn);
+    if (app->cfg_path[0] != '\0') {
+        sl_config_save(&app->cfg, app->cfg_path);
+    }
+    send_ack(app, client_id, req_id, "set_options");
+    broadcast_msg(app, "options", sl_config_options_json(&app->cfg));
+}
+
+/* Runs a command that needs a supported aircraft. */
+static void handle_command(sl_app *app, int client_id, const cJSON *req_id,
+                           const char *type, const cJSON *payload)
+{
+    const char *err = NULL;
+    char text[160];
+
+    text[0] = '\0';
+    if (!app->adapter_ok) {
+        send_error(app, client_id, req_id, "aircraft_not_supported",
+                   "This aircraft cannot be loaded (see smartLoad.log)");
+        return;
+    }
+
+    if (strcmp(type, "set_loadsheet") == 0) {
+        sl_loadsheet sheet;
+        if (parse_loadsheet(app, payload, &sheet, text, sizeof(text)) != 0) {
+            send_error(app, client_id, req_id, "bad_value", text);
+            return;
+        }
+        err = sl_turn_set_loadsheet(&app->turn, &sheet);
+    } else if (strcmp(type, "start") == 0) {
+        int mask = parse_ops(payload);
+        if (mask < 0) {
+            send_error(app, client_id, req_id, "bad_value",
+                       "'ops' must be \"all\" or a list of "
+                       "\"pax\", \"cargo\", \"fuel\"");
+            return;
+        }
+        err = sl_turn_start(&app->turn, mask, &app->phase);
+    } else if (strcmp(type, "pause") == 0) {
+        err = sl_turn_pause(&app->turn);
+    } else if (strcmp(type, "resume") == 0) {
+        err = sl_turn_resume(&app->turn);
+    } else if (strcmp(type, "abort") == 0) {
+        err = sl_turn_abort(&app->turn);
+    } else if (strcmp(type, "deboard") == 0) {
+        err = sl_turn_deboard(&app->turn, &app->phase);
+    } else if (strcmp(type, "instant") == 0) {
+        err = sl_turn_finish_now(&app->turn);
+    } else if (strcmp(type, "set_time_factor") == 0) {
+        const cJSON *f = cJSON_GetObjectItemCaseSensitive(payload, "factor");
+        int v = cJSON_IsNumber(f) ? f->valueint : -1;
+        if (!cJSON_IsNumber(f) || f->valuedouble != v
+            || (v != 0 && v != 1 && v != 2 && v != 5 && v != 10)) {
+            send_error(app, client_id, req_id, "bad_value",
+                       "'factor' must be 1, 2, 5, 10 or 0 (instant)");
+            return;
+        }
+        sl_turn_set_time_factor(&app->turn, v);
+    }
+
+    if (err != NULL) {
+        send_error(app, client_id, req_id, err, turn_error_text(err));
+        return;
+    }
+    if (app->turn.engine.load_changed) {
+        write_load(app);
+    }
+    send_ack(app, client_id, req_id, type);
+    broadcast_state(app);
+}
+
+static const char *const k_command_types[] = {
     "set_loadsheet", "start", "pause", "resume", "abort", "deboard",
-    "instant", "set_time_factor", "set_options", "ground",
-    "ready_for_departure", "probe", "export_profile", NULL
+    "instant", "set_time_factor", NULL
 };
 
-static int is_planned_type(const char *type)
+/* Message types of later milestones; answered with not_implemented. */
+static const char *const k_planned_types[] = {
+    "ground", "ready_for_departure", "probe", "export_profile", NULL
+};
+
+static int in_list(const char *const *list, const char *type)
 {
     int i;
 
-    for (i = 0; k_planned_types[i] != NULL; i++) {
-        if (strcmp(type, k_planned_types[i]) == 0) {
+    for (i = 0; list[i] != NULL; i++) {
+        if (strcmp(type, list[i]) == 0) {
             return 1;
         }
     }
@@ -272,7 +831,14 @@ static void on_line(void *user, int client_id, const char *line, size_t len)
         send_msg(app, client_id, "state", state_payload(app), req_id);
     } else if (strcmp(type->valuestring, "get_aircraft") == 0) {
         send_msg(app, client_id, "aircraft", aircraft_payload(app), req_id);
-    } else if (is_planned_type(type->valuestring)) {
+    } else if (strcmp(type->valuestring, "get_options") == 0) {
+        send_msg(app, client_id, "options",
+                 sl_config_options_json(&app->cfg), req_id);
+    } else if (strcmp(type->valuestring, "set_options") == 0) {
+        handle_set_options(app, client_id, req_id, payload);
+    } else if (in_list(k_command_types, type->valuestring)) {
+        handle_command(app, client_id, req_id, type->valuestring, payload);
+    } else if (in_list(k_planned_types, type->valuestring)) {
         send_error(app, client_id, req_id, "not_implemented",
                    "Not implemented in this plugin version");
     } else {
@@ -295,17 +861,8 @@ static void try_start_server(sl_app *app)
     }
 }
 
-static void read_aircraft(sl_app *app)
-{
-    memset(&app->aircraft, 0, sizeof(app->aircraft));
-    if (app->sim.aircraft_info != NULL) {
-        app->sim.aircraft_info(app->sim.ctx, &app->aircraft);
-    }
-    SL_INFO("aircraft: '%s' (%s) by '%s', file %s", app->aircraft.description,
-            app->aircraft.icao, app->aircraft.author, app->aircraft.acf_file);
-}
-
-sl_app *sl_app_create(const sl_config *cfg, const sl_sim_io *sim)
+sl_app *sl_app_create(const sl_config *cfg, const sl_sim_io *sim,
+                      const char *cfg_path)
 {
     sl_app *app = calloc(1, sizeof(*app));
 
@@ -314,7 +871,10 @@ sl_app *sl_app_create(const sl_config *cfg, const sl_sim_io *sim)
     }
     app->cfg = *cfg;
     app->sim = *sim;
-    read_aircraft(app);
+    if (cfg_path != NULL) {
+        snprintf(app->cfg_path, sizeof(app->cfg_path), "%s", cfg_path);
+    }
+    setup_aircraft(app);
     try_start_server(app);
     return app;
 }
@@ -328,8 +888,30 @@ void sl_app_destroy(sl_app *app)
     free(app);
 }
 
+static void update_sim(sl_app *app, double dt)
+{
+    double fuel[SL_MAX_TANKS] = {0};
+    double payload;
+    int paused;
+
+    if (!app->adapter_ok) {
+        return;
+    }
+    paused = app->sim.is_paused != NULL ? app->sim.is_paused(app->sim.ctx)
+                                        : 0;
+    app->adapter->read_phase(app->adapter, &app->phase);
+    app->adapter->read_load(app->adapter, &app->layout, fuel, &payload);
+    sl_turn_sync_fuel(&app->turn, fuel);
+    sl_turn_tick(&app->turn, dt, &app->phase, paused);
+    if (app->turn.engine.load_changed) {
+        write_load(app);
+    }
+}
+
 void sl_app_tick(sl_app *app, double dt)
 {
+    update_sim(app, dt);
+
     if (app->net == NULL) {
         app->net_retry_in -= dt;
         if (app->net_retry_in <= 0.0) {
@@ -348,7 +930,7 @@ void sl_app_tick(sl_app *app, double dt)
         if (app->push_in < 0.0) {
             app->push_in = 1.0 / app->cfg.state_push_hz;
         }
-        broadcast_msg(app, "state", state_payload(app));
+        broadcast_state(app);
     }
 
     /* Flush what was queued in this tick right away. */
@@ -357,8 +939,9 @@ void sl_app_tick(sl_app *app, double dt)
 
 void sl_app_aircraft_changed(sl_app *app)
 {
-    read_aircraft(app);
+    setup_aircraft(app);
     broadcast_msg(app, "aircraft", aircraft_payload(app));
+    broadcast_state(app);
 }
 
 uint16_t sl_app_port(const sl_app *app)

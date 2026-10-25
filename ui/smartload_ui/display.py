@@ -1,0 +1,95 @@
+"""Units and text formatting for the UI (no Qt dependency)."""
+
+KG_PER_LB = 0.45359237
+
+UNITS = ("kg", "lbs")
+
+STATE_TEXT = {
+    "IDLE": "Ready",
+    "PLANNED": "Loadsheet set",
+    "LOADING": "Loading",
+    "PAUSED": "Paused",
+    "LOADED": "Loaded, ready for departure",
+    "DEPARTED": "Departed",
+    "ARRIVED": "Arrived",
+    "UNLOADING": "Deboarding",
+}
+
+# Text for a running operation: {kind: (loading, unloading)}
+RUNNING_TEXT = {
+    "pax": ("Boarding", "Deboarding"),
+    "cargo": ("Loading", "Unloading"),
+    "fuel": ("Fuelling", "Defuelling"),
+}
+
+SETUP_TEXT = {
+    "pax": "Opening doors",
+    "cargo": "Positioning loaders",
+    "fuel": "Connecting fuel truck",
+}
+
+
+def kg_to_unit(kg, units):
+    """Convert kg into the display unit."""
+    return kg / KG_PER_LB if units == "lbs" else kg
+
+
+def unit_to_kg(value, units):
+    """Convert a value in the display unit into kg."""
+    return value * KG_PER_LB if units == "lbs" else value
+
+
+def format_mass(kg, units):
+    """'7,800 kg' / '17,196 lbs'."""
+    return f"{kg_to_unit(kg, units):,.0f} {units}"
+
+
+def format_duration(seconds):
+    """Rough remaining time: '45 s', '12 min', '1 h 05 min'."""
+    if seconds is None or seconds < 0:
+        return ""
+    seconds = int(round(seconds))
+    if seconds < 60:
+        return f"{seconds} s"
+    minutes = (seconds + 30) // 60
+    if minutes < 60:
+        return f"{minutes} min"
+    return f"{minutes // 60} h {minutes % 60:02d} min"
+
+
+def state_text(state):
+    return STATE_TEXT.get(state, state or "-")
+
+
+def op_text(kind, op):
+    """Status text of one operation from the plugin state."""
+    if not op:
+        return ""
+    status = op.get("status")
+    if op.get("blocked") and status not in ("idle", "done"):
+        return f"Paused: {op['blocked']}"
+    if status == "waiting":
+        text = "Waiting"
+    elif status == "setup":
+        text = SETUP_TEXT.get(kind, "Preparing")
+    elif status == "running":
+        loading, unloading = RUNNING_TEXT.get(kind, ("Loading", "Unloading"))
+        text = unloading if op.get("direction") == "unload" else loading
+    elif status == "done":
+        return "Done"
+    else:
+        return ""
+    eta = format_duration(op.get("eta_s"))
+    return f"{text} · {eta}" if eta else text
+
+
+def op_percent(op, current, target):
+    """Progress bar value 0..100 for one operation."""
+    status = (op or {}).get("status")
+    if status in ("waiting", "setup", "running"):
+        return round(100 * float(op.get("progress", 0.0)))
+    if status == "done" or abs(current - target) < 0.5:
+        return 100 if (target > 0 or status == "done") else 0
+    if target > 0:
+        return max(0, min(100, round(100 * current / target)))
+    return 0

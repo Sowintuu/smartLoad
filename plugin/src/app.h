@@ -23,11 +23,13 @@
 typedef struct sl_app sl_app;
 
 /*
- * Creates the application and starts the server. If the port cannot be
- * opened, the app still works and retries periodically. Returns NULL only if
- * out of memory. cfg and sim are copied.
+ * Creates the application, sets up the user aircraft and starts the server.
+ * If the port cannot be opened, the app still works and retries
+ * periodically. cfg_path is where changed options are saved (NULL = not
+ * saved). Returns NULL only if out of memory. cfg and sim are copied.
  */
-sl_app *sl_app_create(const sl_config *cfg, const sl_sim_io *sim);
+sl_app *sl_app_create(const sl_config *cfg, const sl_sim_io *sim,
+                      const char *cfg_path);
 void sl_app_destroy(sl_app *app);
 
 /* Runs one step. dt is the real time in seconds since the last call. */

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Fake smartLoad plugin for developing the UI without X-Plane.
 
-Speaks the plugin protocol (docs/SPEC.md, section 11) with canned data.
-Uses only the standard library.
+Covers the handshake of the plugin protocol (docs/SPEC.md, section 11)
+with canned data; loading commands answer not_implemented. For real loading
+use plugin/build/smartload_devhost. Uses only the standard library.
 
     python tools/fake_plugin.py [--port 52525]
 """

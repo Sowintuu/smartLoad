@@ -1,5 +1,7 @@
 import asyncio
 import os
+import socket
+import subprocess
 import sys
 import threading
 import time
@@ -8,6 +10,7 @@ from pathlib import Path
 import pytest
 
 UI_DIR = Path(__file__).resolve().parent.parent
+REPO_DIR = UI_DIR.parent
 sys.path.insert(0, str(UI_DIR / "tools"))
 sys.path.insert(0, str(UI_DIR))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -75,3 +78,49 @@ def tmp_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("APPDATA", str(tmp_path))
     return tmp_path
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def find_devhost():
+    candidates = [os.environ.get("SMARTLOAD_DEVHOST"),
+                  REPO_DIR / "plugin" / "build" / "smartload_devhost"]
+    for candidate in candidates:
+        if candidate and Path(candidate).is_file():
+            return Path(candidate)
+    return None
+
+
+class DevHost:
+    """The C plugin core with a mock simulator, controlled via stdin."""
+
+    def __init__(self):
+        self.port = free_port()
+        self.proc = subprocess.Popen(
+            [str(find_devhost()), "--port", str(self.port)],
+            stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        time.sleep(0.2)
+
+    def command(self, line):
+        """Change the simulated aircraft, e.g. "depart" or "gs 5"."""
+        self.proc.stdin.write(line + "\n")
+        self.proc.stdin.flush()
+
+    def stop(self):
+        self.proc.terminate()
+        self.proc.wait(5)
+
+
+requires_devhost = pytest.mark.skipif(
+    find_devhost() is None, reason="smartload_devhost not built")
+
+
+@pytest.fixture
+def devhost():
+    host = DevHost()
+    yield host
+    host.stop()

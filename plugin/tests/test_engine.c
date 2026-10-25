@@ -1,0 +1,428 @@
+/*
+ * smartLoad - realistic loading for X-Plane 12
+ * Copyright (C) 2026 smartLoad contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "test.h"
+
+#include "engine.h"
+#include "load.h"
+
+#include <math.h>
+#include <string.h>
+
+#define MAX_SIM_S (4 * 3600)
+
+/* One cabin zone, one hold, A320-like wing + center tanks. */
+static void make_layout(sl_layout *layout)
+{
+    memset(layout, 0, sizeof(*layout));
+    layout->n_zones = 1;
+    strcpy(layout->zones[0].name, "Cabin");
+    layout->n_holds = 1;
+    strcpy(layout->holds[0].name, "Cargo");
+    layout->n_tanks = 3;
+    strcpy(layout->tanks[0].name, "Left");
+    layout->tanks[0].capacity_kg = 5000.0;
+    strcpy(layout->tanks[1].name, "Center");
+    layout->tanks[1].capacity_kg = 8000.0;
+    layout->tanks[1].step = 1;
+    strcpy(layout->tanks[2].name, "Right");
+    layout->tanks[2].capacity_kg = 5000.0;
+    layout->oew_kg = 40000.0;
+}
+
+static void make_sheet(sl_loadsheet *sheet, int pax, int bags,
+                       double cargo, double fuel)
+{
+    memset(sheet, 0, sizeof(*sheet));
+    sheet->pax = pax;
+    sheet->pax_weight_kg = 84.0;
+    sheet->bags = bags;
+    sheet->bag_weight_kg = 15.0;
+    sheet->cargo_kg = cargo;
+    sheet->block_fuel_kg = fuel;
+}
+
+static void set_sheet(sl_engine *e, const sl_loadsheet *sheet)
+{
+    sl_load target;
+
+    sl_load_distribute(sheet, &e->layout, &target);
+    sl_engine_set_target(e, &target, sheet->pax_weight_kg,
+                         sheet->bag_weight_kg);
+}
+
+static int same_load(const sl_engine *e)
+{
+    const sl_layout *l = &e->layout;
+
+    return sl_load_pax(&e->current, l) == sl_load_pax(&e->target, l)
+           && sl_load_bags(&e->current, l) == sl_load_bags(&e->target, l)
+           && fabs(sl_load_cargo(&e->current, l)
+                   - sl_load_cargo(&e->target, l)) < 0.01
+           && fabs(sl_load_fuel(&e->current, l)
+                   - sl_load_fuel(&e->target, l)) < 0.01;
+}
+
+static void test_split_and_distribute(void)
+{
+    double w3[3] = {1.0, 1.0, 1.0};
+    double w0[2] = {0.0, 0.0};
+    int out[3];
+    sl_layout layout;
+    sl_loadsheet sheet;
+    sl_load target;
+    int warn;
+
+    sl_split_int(10, w3, 3, out);
+    CHECK(out[0] + out[1] + out[2] == 10);
+    CHECK(out[0] >= 3 && out[1] >= 3 && out[2] >= 3);
+    sl_split_int(5, w0, 2, out);
+    CHECK(out[0] + out[1] == 5);
+
+    make_layout(&layout);
+    make_sheet(&sheet, 150, 120, 1000.0, 7800.0);
+    warn = sl_load_distribute(&sheet, &layout, &target);
+    CHECK(warn == 0);
+    CHECK(target.pax[0] == 150 && target.bags[0] == 120);
+    CHECK(fabs(target.fuel_kg[0] - 3900.0) < 0.01);
+    CHECK(fabs(target.fuel_kg[2] - 3900.0) < 0.01);
+    CHECK(target.fuel_kg[1] == 0.0);
+
+    sheet.block_fuel_kg = 12000.0;
+    sl_load_distribute(&sheet, &layout, &target);
+    CHECK(fabs(target.fuel_kg[0] - 5000.0) < 0.01);
+    CHECK(fabs(target.fuel_kg[1] - 2000.0) < 0.01);
+
+    sheet.block_fuel_kg = 20000.0;
+    warn = sl_load_distribute(&sheet, &layout, &target);
+    CHECK(warn & SL_DIST_FUEL_CLAMPED);
+    CHECK(fabs(sl_load_fuel(&target, &layout) - 18000.0) < 0.01);
+
+    /* Seats known: pax clamped and split by seats. */
+    layout.n_zones = 2;
+    layout.zones[0].seats = 30;
+    layout.zones[1].seats = 90;
+    sheet.pax = 200;
+    warn = sl_load_distribute(&sheet, &layout, &target);
+    CHECK(warn & SL_DIST_PAX_CLAMPED);
+    CHECK(target.pax[0] == 30 && target.pax[1] == 90);
+
+    /* Hold limits. */
+    layout.n_holds = 2;
+    layout.holds[0].max_kg = 1000.0;
+    layout.holds[1].max_kg = 3000.0;
+    sheet.bags = 0;
+    sheet.cargo_kg = 2000.0;
+    warn = sl_load_distribute(&sheet, &layout, &target);
+    CHECK(!(warn & SL_DIST_HOLD_OVERLOAD));
+    CHECK(fabs(target.cargo_kg[0] - 500.0) < 0.01);
+    sheet.cargo_kg = 5000.0;
+    warn = sl_load_distribute(&sheet, &layout, &target);
+    CHECK(warn & SL_DIST_HOLD_OVERLOAD);
+}
+
+typedef struct run_log {
+    double pax_start;   /* first time pax left WAITING */
+    double pax_done;
+    double fuel_done;
+    double cargo_done;
+    int bags_before_boarding;  /* bags on board when boarding begins */
+    double end;
+} run_log;
+
+static void run(sl_engine *e, double dt, run_log *log)
+{
+    sl_engine_inputs in = {0, 0};
+    double t = 0.0;
+
+    memset(log, 0, sizeof(*log));
+    log->pax_start = -1.0;
+    while (sl_engine_busy(e) && t < MAX_SIM_S) {
+        int done = sl_engine_step(e, dt, &in);
+        t += dt;
+        if (log->pax_start < 0.0
+            && e->ops[SL_OP_PAX].status != SL_OP_WAITING) {
+            log->pax_start = t;
+            log->bags_before_boarding = sl_load_bags(&e->current, &e->layout);
+        }
+        if (done & SL_OP_BIT(SL_OP_PAX)) {
+            log->pax_done = t;
+        }
+        if (done & SL_OP_BIT(SL_OP_FUEL)) {
+            log->fuel_done = t;
+        }
+        if (done & SL_OP_BIT(SL_OP_CARGO)) {
+            log->cargo_done = t;
+        }
+    }
+    log->end = t;
+}
+
+static void init_engine(sl_engine *e, const sl_engine_options *opt,
+                        unsigned long long seed)
+{
+    sl_layout layout;
+
+    make_layout(&layout);
+    sl_engine_init(e, &layout, opt, seed);
+}
+
+static void test_realistic_sequence(void)
+{
+    sl_engine_options opt;
+    sl_engine e;
+    sl_loadsheet sheet;
+    run_log log;
+
+    sl_engine_default_options(&opt);
+    init_engine(&e, &opt, 42);
+    make_sheet(&sheet, 150, 120, 1000.0, 7800.0);
+    set_sheet(&e, &sheet);
+    sl_engine_start(&e, SL_OPS_ALL);
+    CHECK(sl_engine_eta(&e, SL_OP_FUEL) > 13 * 60);
+    run(&e, 0.1, &log);
+
+    CHECK(!sl_engine_busy(&e));
+    CHECK(same_load(&e));
+    /* Fuel: 13 min pumping + setup + ramp/taper. */
+    CHECK(log.fuel_done > 13.5 * 60 && log.fuel_done < 17 * 60);
+    /* Boarding starts after the boarding delay (fuel still running). */
+    CHECK(fabs(log.pax_start - 600.0) < 1.0);
+    /* 150 pax at 12-18/min with slow start and late pax. */
+    CHECK(log.pax_done - log.pax_start > 8 * 60);
+    CHECK(log.pax_done - log.pax_start < 20 * 60);
+    /* Up to 85 % of bags before boarding, the rest with the passengers. */
+    CHECK(log.bags_before_boarding <= 102);
+    CHECK(log.cargo_done >= log.pax_done - 300);
+    CHECK(sl_engine_progress(&e, SL_OP_PAX) == 1.0);
+    CHECK(sl_engine_eta(&e, SL_OP_PAX) < 0.0);
+}
+
+static void test_sequence_options(void)
+{
+    sl_engine_options opt;
+    sl_engine e;
+    sl_loadsheet sheet;
+    run_log log;
+
+    make_sheet(&sheet, 100, 0, 0.0, 7800.0);
+
+    sl_engine_default_options(&opt);
+    opt.fuel_with_pax = 0;
+    init_engine(&e, &opt, 1);
+    set_sheet(&e, &sheet);
+    sl_engine_start(&e, SL_OPS_ALL);
+    run(&e, 0.5, &log);
+    CHECK(log.pax_start >= log.fuel_done);
+
+    sl_engine_default_options(&opt);
+    opt.parallel = 1;
+    init_engine(&e, &opt, 1);
+    set_sheet(&e, &sheet);
+    sl_engine_start(&e, SL_OPS_ALL);
+    run(&e, 0.5, &log);
+    CHECK(log.pax_start <= 0.5);
+
+    /* Without fuelling, boarding starts right away. */
+    sl_engine_default_options(&opt);
+    init_engine(&e, &opt, 1);
+    set_sheet(&e, &sheet);
+    sl_engine_start(&e, SL_OP_BIT(SL_OP_PAX));
+    run(&e, 0.5, &log);
+    CHECK(log.pax_start <= 0.5);
+    CHECK(sl_load_fuel(&e.current, &e.layout) == 0.0);
+    CHECK(e.ops[SL_OP_FUEL].status == SL_OP_IDLE);
+}
+
+static void test_determinism_and_large_steps(void)
+{
+    sl_engine_options opt;
+    sl_engine a;
+    sl_engine b;
+    sl_loadsheet sheet;
+    run_log la;
+    run_log lb;
+
+    sl_engine_default_options(&opt);
+    make_sheet(&sheet, 120, 100, 500.0, 6000.0);
+    init_engine(&a, &opt, 7);
+    init_engine(&b, &opt, 7);
+    set_sheet(&a, &sheet);
+    set_sheet(&b, &sheet);
+    sl_engine_start(&a, SL_OPS_ALL);
+    sl_engine_start(&b, SL_OPS_ALL);
+    run(&a, 0.1, &la);
+    run(&b, 0.1, &lb);
+    CHECK(la.end == lb.end && la.pax_done == lb.pax_done);
+
+    /* 10x time factor at 10 Hz = 1 s steps: same result, similar time. */
+    init_engine(&b, &opt, 8);
+    set_sheet(&b, &sheet);
+    sl_engine_start(&b, SL_OPS_ALL);
+    run(&b, 1.0, &lb);
+    CHECK(same_load(&b));
+    CHECK(fabs(lb.fuel_done - la.fuel_done) < 120.0);
+}
+
+static void test_pause_block_finish(void)
+{
+    sl_engine_options opt;
+    sl_engine e;
+    sl_loadsheet sheet;
+    sl_engine_inputs moving = {1, 0};
+    sl_engine_inputs engines = {0, 1};
+    sl_engine_inputs none = {0, 0};
+    double fuel;
+    int pax;
+    int i;
+
+    sl_engine_default_options(&opt);
+    opt.parallel = 1;
+    init_engine(&e, &opt, 3);
+    make_sheet(&sheet, 100, 50, 300.0, 5000.0);
+    set_sheet(&e, &sheet);
+    sl_engine_start(&e, SL_OPS_ALL);
+    for (i = 0; i < 3000; i++) {
+        sl_engine_step(&e, 0.1, &none);
+    }
+    fuel = sl_load_fuel(&e.current, &e.layout);
+    pax = sl_load_pax(&e.current, &e.layout);
+    CHECK(fuel > 0.0 && pax > 0);
+
+    sl_engine_set_paused(&e, 1);
+    for (i = 0; i < 1000; i++) {
+        sl_engine_step(&e, 0.1, &none);
+    }
+    CHECK(sl_load_fuel(&e.current, &e.layout) == fuel);
+    sl_engine_set_paused(&e, 0);
+
+    for (i = 0; i < 1000; i++) {
+        sl_engine_step(&e, 0.1, &moving);
+    }
+    CHECK(sl_load_fuel(&e.current, &e.layout) == fuel);
+    CHECK(sl_load_pax(&e.current, &e.layout) == pax);
+    CHECK(e.ops[SL_OP_PAX].blocked != NULL);
+
+    for (i = 0; i < 1000; i++) {
+        sl_engine_step(&e, 0.1, &engines);
+    }
+    CHECK(sl_load_fuel(&e.current, &e.layout) == fuel);
+    CHECK(sl_load_pax(&e.current, &e.layout) > pax);
+    CHECK(e.ops[SL_OP_FUEL].blocked != NULL);
+    CHECK(e.ops[SL_OP_PAX].blocked == NULL);
+
+    /* Blocked ops are not finished instantly either. */
+    e.load_changed = 0;
+    CHECK(!(sl_engine_finish(&e) & SL_OP_BIT(SL_OP_FUEL)));
+    sl_engine_step(&e, 0.1, &none);
+    CHECK(sl_engine_finish(&e) & SL_OP_BIT(SL_OP_FUEL));
+    CHECK(e.load_changed);
+    CHECK(same_load(&e));
+    CHECK(!sl_engine_busy(&e));
+}
+
+static void test_target_change(void)
+{
+    sl_engine_options opt;
+    sl_engine e;
+    sl_loadsheet sheet;
+    sl_engine_inputs none = {0, 0};
+    run_log log;
+    int i;
+
+    sl_engine_default_options(&opt);
+    opt.parallel = 1;
+    init_engine(&e, &opt, 5);
+    make_sheet(&sheet, 150, 0, 0.0, 0.0);
+    set_sheet(&e, &sheet);
+    sl_engine_start(&e, SL_OPS_ALL);
+    for (i = 0; i < 4000 && sl_load_pax(&e.current, &e.layout) < 60; i++) {
+        sl_engine_step(&e, 0.5, &none);
+    }
+    CHECK(sl_load_pax(&e.current, &e.layout) >= 60);
+
+    /* Fewer pax than on board: some leave again. */
+    sheet.pax = 40;
+    set_sheet(&e, &sheet);
+    CHECK(e.ops[SL_OP_PAX].direction == -1);
+    run(&e, 0.5, &log);
+    CHECK(sl_load_pax(&e.current, &e.layout) == 40);
+
+    /* A finished op restarts while the engine is active. */
+    sheet.block_fuel_kg = 1000.0;
+    set_sheet(&e, &sheet);
+    CHECK(e.ops[SL_OP_FUEL].status == SL_OP_WAITING);
+    run(&e, 0.5, &log);
+    CHECK(fabs(sl_load_fuel(&e.current, &e.layout) - 1000.0) < 0.01);
+}
+
+static void test_unloading(void)
+{
+    sl_engine_options opt;
+    sl_engine e;
+    sl_loadsheet sheet;
+    sl_load full;
+    sl_load empty;
+    sl_engine_inputs none = {0, 0};
+    run_log log;
+    int i;
+
+    sl_engine_default_options(&opt);
+    init_engine(&e, &opt, 9);
+    make_sheet(&sheet, 150, 120, 1000.0, 9000.0);
+    sl_load_distribute(&sheet, &e.layout, &full);
+    sl_engine_set_current(&e, &full);
+
+    /* Deboard: payload to zero, fuel stays. */
+    empty = full;
+    memset(empty.pax, 0, sizeof(empty.pax));
+    memset(empty.bags, 0, sizeof(empty.bags));
+    memset(empty.cargo_kg, 0, sizeof(empty.cargo_kg));
+    sl_engine_set_target(&e, &empty, 84.0, 15.0);
+    sl_engine_start(&e, SL_OP_BIT(SL_OP_PAX) | SL_OP_BIT(SL_OP_CARGO));
+    CHECK(e.ops[SL_OP_PAX].direction == -1);
+    for (i = 0; i < 20000; i++) {
+        sl_engine_step(&e, 0.1, &none);
+        if (e.current.bags[0] > 0) {
+            /* Freight stays until all bags are out. */
+            CHECK(fabs(e.current.cargo_kg[0] - 1000.0) < 0.01);
+        }
+        if (!sl_engine_busy(&e)) {
+            break;
+        }
+    }
+    CHECK(sl_load_pax(&e.current, &e.layout) == 0);
+    CHECK(sl_load_cargo(&e.current, &e.layout) == 0.0);
+    CHECK(fabs(sl_load_fuel(&e.current, &e.layout) - 9000.0) < 0.01);
+
+    /* Defuel: center tank first. */
+    sheet.block_fuel_kg = 12000.0;
+    sl_load_distribute(&sheet, &e.layout, &full);
+    CHECK(full.fuel_kg[1] > 0.0);
+    sheet.block_fuel_kg = 6000.0;
+    sl_load_distribute(&sheet, &e.layout, &empty);
+    sl_engine_set_current(&e, &full);
+    sl_engine_set_target(&e, &empty, 84.0, 15.0);
+    sl_engine_start(&e, SL_OP_BIT(SL_OP_FUEL));
+    for (i = 0; i < 2000; i++) {
+        sl_engine_step(&e, 0.1, &none);
+    }
+    CHECK(e.current.fuel_kg[1] < full.fuel_kg[1]);
+    CHECK(fabs(e.current.fuel_kg[0] - 5000.0) < 0.01);
+    run(&e, 0.1, &log);
+    CHECK(fabs(e.current.fuel_kg[0] - 3000.0) < 0.01);
+    CHECK(e.current.fuel_kg[1] < 0.01);
+}
+
+void test_engine(void)
+{
+    test_split_and_distribute();
+    test_realistic_sequence();
+    test_sequence_options();
+    test_determinism_and_large_steps();
+    test_pause_block_finish();
+    test_target_change();
+    test_unloading();
+}

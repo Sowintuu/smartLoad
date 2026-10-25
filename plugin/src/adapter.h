@@ -1,0 +1,38 @@
+/*
+ * smartLoad - realistic loading for X-Plane 12
+ * Copyright (C) 2026 smartLoad contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Aircraft adapters read and write the load of a specific aircraft family
+ * (docs/SPEC.md, section 9). M1 has the generic adapter only.
+ */
+#ifndef SL_ADAPTER_H
+#define SL_ADAPTER_H
+
+#include "load.h"
+#include "phase.h"
+#include "sim_io.h"
+
+typedef struct sl_adapter sl_adapter;
+
+struct sl_adapter {
+    const char *name;
+    /* Looks up datarefs and fills the layout. Returns 0 on success. */
+    int (*init)(sl_adapter *ad, sl_layout *layout);
+    void (*read_phase)(sl_adapter *ad, sl_phase *phase);
+    /* Fuel per layout tank and total payload (pax, bags, freight). */
+    void (*read_load)(sl_adapter *ad, const sl_layout *layout,
+                      double *fuel_kg, double *payload_kg);
+    void (*write_load)(sl_adapter *ad, const sl_layout *layout,
+                       const double *fuel_kg, double payload_kg);
+    const sl_sim_io *sim;
+    void *priv;
+};
+
+/*
+ * Generic adapter on top of the standard X-Plane datarefs. The returned
+ * adapter is static; sim must stay valid while it is used.
+ */
+sl_adapter *sl_adapter_generic(const sl_sim_io *sim);
+
+#endif /* SL_ADAPTER_H */

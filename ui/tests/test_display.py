@@ -1,0 +1,49 @@
+import pytest
+
+from smartload_ui import display
+
+
+def test_unit_conversion_roundtrip():
+    assert display.kg_to_unit(1000, "kg") == 1000
+    assert display.kg_to_unit(1000, "lbs") == pytest.approx(2204.62, 0.01)
+    assert display.unit_to_kg(display.kg_to_unit(1234, "lbs"),
+                              "lbs") == pytest.approx(1234)
+
+
+def test_format_mass():
+    assert display.format_mass(7800, "kg") == "7,800 kg"
+    assert display.format_mass(1000, "lbs") == "2,205 lbs"
+
+
+def test_format_duration():
+    assert display.format_duration(None) == ""
+    assert display.format_duration(-1) == ""
+    assert display.format_duration(45) == "45 s"
+    assert display.format_duration(89) == "1 min"
+    assert display.format_duration(91) == "2 min"
+    assert display.format_duration(3725) == "1 h 02 min"
+
+
+def test_op_text():
+    assert display.op_text("pax", None) == ""
+    assert display.op_text("pax", {"status": "idle"}) == ""
+    assert display.op_text("fuel", {"status": "setup", "eta_s": 900}) == \
+        "Connecting fuel truck · 15 min"
+    assert display.op_text("pax", {"status": "running",
+                                   "direction": "unload",
+                                   "eta_s": None}) == "Deboarding"
+    assert display.op_text("cargo", {"status": "running",
+                                     "blocked": "aircraft moving"}) == \
+        "Paused: aircraft moving"
+    assert display.op_text("cargo", {"status": "done",
+                                     "blocked": "aircraft moving"}) == \
+        "Done"
+
+
+def test_op_percent():
+    assert display.op_percent({"status": "running", "progress": 0.25},
+                              10, 40) == 25
+    assert display.op_percent({"status": "done"}, 0, 0) == 100
+    assert display.op_percent({"status": "idle"}, 0, 0) == 0
+    assert display.op_percent({"status": "idle"}, 50, 100) == 50
+    assert display.op_percent(None, 100, 100) == 100

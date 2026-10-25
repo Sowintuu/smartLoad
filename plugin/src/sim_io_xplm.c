@@ -75,6 +75,56 @@ static void xp_aircraft_info(void *ctx, sl_aircraft_info *out)
     XPLMGetNthAircraftModel(0, out->acf_file, out->acf_path);
 }
 
+static sl_dataref xp_find(void *ctx, const char *name)
+{
+    (void)ctx;
+    return XPLMFindDataRef(name);
+}
+
+static int xp_get_i(void *ctx, sl_dataref ref)
+{
+    (void)ctx;
+    return ref != NULL ? XPLMGetDatai(ref) : 0;
+}
+
+static float xp_get_f(void *ctx, sl_dataref ref)
+{
+    (void)ctx;
+    return ref != NULL ? XPLMGetDataf(ref) : 0.0f;
+}
+
+static void xp_set_f(void *ctx, sl_dataref ref, float value)
+{
+    (void)ctx;
+    if (ref != NULL) {
+        XPLMSetDataf(ref, value);
+    }
+}
+
+static int xp_get_vf(void *ctx, sl_dataref ref, float *out, int offset,
+                     int count)
+{
+    (void)ctx;
+    return ref != NULL ? XPLMGetDatavf(ref, out, offset, count) : 0;
+}
+
+static int xp_get_vi(void *ctx, sl_dataref ref, int *out, int offset,
+                     int count)
+{
+    (void)ctx;
+    return ref != NULL ? XPLMGetDatavi(ref, out, offset, count) : 0;
+}
+
+static void xp_set_vf(void *ctx, sl_dataref ref, const float *values,
+                      int offset, int count)
+{
+    (void)ctx;
+    if (ref != NULL) {
+        /* The SDK takes a non-const pointer but does not modify it. */
+        XPLMSetDatavf(ref, (float *)values, offset, count);
+    }
+}
+
 static void xp_versions(void *ctx, sl_sim_versions *out)
 {
     XPLMHostApplicationID host;
@@ -98,5 +148,12 @@ sl_sim_io sl_sim_xplm_init(void)
     io.is_paused = xp_is_paused;
     io.aircraft_info = xp_aircraft_info;
     io.versions = xp_versions;
+    io.find = xp_find;
+    io.get_i = xp_get_i;
+    io.get_f = xp_get_f;
+    io.set_f = xp_set_f;
+    io.get_vf = xp_get_vf;
+    io.get_vi = xp_get_vi;
+    io.set_vf = xp_set_vf;
     return io;
 }

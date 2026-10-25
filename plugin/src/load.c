@@ -1,0 +1,212 @@
+/*
+ * smartLoad - realistic loading for X-Plane 12
+ * Copyright (C) 2026 smartLoad contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "load.h"
+
+#include <string.h>
+
+#if SL_MAX_ZONES > SL_MAX_PARTS || SL_MAX_HOLDS > SL_MAX_PARTS
+#error "SL_MAX_PARTS must be the largest of SL_MAX_ZONES and SL_MAX_HOLDS"
+#endif
+
+int sl_load_pax(const sl_load *load, const sl_layout *layout)
+{
+    int i;
+    int sum = 0;
+
+    for (i = 0; i < layout->n_zones; i++) {
+        sum += load->pax[i];
+    }
+    return sum;
+}
+
+int sl_load_bags(const sl_load *load, const sl_layout *layout)
+{
+    int i;
+    int sum = 0;
+
+    for (i = 0; i < layout->n_holds; i++) {
+        sum += load->bags[i];
+    }
+    return sum;
+}
+
+double sl_load_cargo(const sl_load *load, const sl_layout *layout)
+{
+    int i;
+    double sum = 0.0;
+
+    for (i = 0; i < layout->n_holds; i++) {
+        sum += load->cargo_kg[i];
+    }
+    return sum;
+}
+
+double sl_load_fuel(const sl_load *load, const sl_layout *layout)
+{
+    int i;
+    double sum = 0.0;
+
+    for (i = 0; i < layout->n_tanks; i++) {
+        sum += load->fuel_kg[i];
+    }
+    return sum;
+}
+
+double sl_load_payload(const sl_load *load, const sl_layout *layout,
+                       double pax_weight_kg, double bag_weight_kg)
+{
+    return sl_load_pax(load, layout) * pax_weight_kg
+           + sl_load_bags(load, layout) * bag_weight_kg
+           + sl_load_cargo(load, layout);
+}
+
+int sl_layout_seats(const sl_layout *layout)
+{
+    int i;
+    int sum = 0;
+
+    for (i = 0; i < layout->n_zones; i++) {
+        if (layout->zones[i].seats <= 0) {
+            return 0;
+        }
+        sum += layout->zones[i].seats;
+    }
+    return sum;
+}
+
+double sl_layout_fuel_capacity(const sl_layout *layout)
+{
+    int i;
+    double sum = 0.0;
+
+    for (i = 0; i < layout->n_tanks; i++) {
+        sum += layout->tanks[i].capacity_kg;
+    }
+    return sum;
+}
+
+void sl_split_int(int total, const double *weights, int n, int *out)
+{
+    double sum = 0.0;
+    double rem[SL_MAX_PARTS];
+    int assigned = 0;
+    int i;
+
+    if (n <= 0 || n > SL_MAX_PARTS) {
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        sum += weights[i] > 0.0 ? weights[i] : 0.0;
+    }
+    for (i = 0; i < n; i++) {
+        double w = sum > 0.0 ? (weights[i] > 0.0 ? weights[i] : 0.0) / sum
+                             : 1.0 / n;
+        double exact = total * w;
+        out[i] = (int)exact;
+        rem[i] = exact - out[i];
+        assigned += out[i];
+    }
+    /* Hand out the rest to the largest remainders. */
+    while (assigned < total) {
+        int best = 0;
+        for (i = 1; i < n; i++) {
+            if (rem[i] > rem[best]) {
+                best = i;
+            }
+        }
+        out[best]++;
+        rem[best] = -1.0;
+        assigned++;
+    }
+}
+
+static void distribute_fuel(double fuel, const sl_layout *layout,
+                            sl_load *target)
+{
+    int step;
+    int max_step = 0;
+    int i;
+
+    for (i = 0; i < layout->n_tanks; i++) {
+        if (layout->tanks[i].step > max_step) {
+            max_step = layout->tanks[i].step;
+        }
+    }
+    for (step = 0; step <= max_step && fuel > 0.0; step++) {
+        double cap = 0.0;
+        double amount;
+        for (i = 0; i < layout->n_tanks; i++) {
+            if (layout->tanks[i].step == step) {
+                cap += layout->tanks[i].capacity_kg;
+            }
+        }
+        if (cap <= 0.0) {
+            continue;
+        }
+        amount = fuel < cap ? fuel : cap;
+        for (i = 0; i < layout->n_tanks; i++) {
+            if (layout->tanks[i].step == step) {
+                target->fuel_kg[i] =
+                    amount * layout->tanks[i].capacity_kg / cap;
+            }
+        }
+        fuel -= amount;
+    }
+}
+
+int sl_load_distribute(const sl_loadsheet *sheet, const sl_layout *layout,
+                       sl_load *target)
+{
+    double weights[SL_MAX_PARTS];
+    int warnings = 0;
+    int pax = sheet->pax;
+    int seats = sl_layout_seats(layout);
+    double fuel = sheet->block_fuel_kg;
+    double capacity = sl_layout_fuel_capacity(layout);
+    int i;
+
+    memset(target, 0, sizeof(*target));
+
+    if (seats > 0 && pax > seats) {
+        pax = seats;
+        warnings |= SL_DIST_PAX_CLAMPED;
+    }
+    for (i = 0; i < layout->n_zones; i++) {
+        weights[i] = layout->zones[i].seats;
+    }
+    sl_split_int(pax, weights, layout->n_zones, target->pax);
+
+    for (i = 0; i < layout->n_holds; i++) {
+        weights[i] = layout->holds[i].max_kg;
+    }
+    sl_split_int(sheet->bags, weights, layout->n_holds, target->bags);
+    {
+        double sum = 0.0;
+        for (i = 0; i < layout->n_holds; i++) {
+            sum += weights[i];
+        }
+        for (i = 0; i < layout->n_holds; i++) {
+            double share = sum > 0.0 ? weights[i] / sum
+                                     : 1.0 / layout->n_holds;
+            target->cargo_kg[i] = sheet->cargo_kg * share;
+        }
+    }
+    for (i = 0; i < layout->n_holds; i++) {
+        double mass = target->bags[i] * sheet->bag_weight_kg
+                      + target->cargo_kg[i];
+        if (layout->holds[i].max_kg > 0.0
+            && mass > layout->holds[i].max_kg + 0.5) {
+            warnings |= SL_DIST_HOLD_OVERLOAD;
+        }
+    }
+
+    if (fuel > capacity) {
+        fuel = capacity;
+        warnings |= SL_DIST_FUEL_CLAMPED;
+    }
+    distribute_fuel(fuel, layout, target);
+    return warnings;
+}

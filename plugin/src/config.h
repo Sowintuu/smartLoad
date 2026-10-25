@@ -8,7 +8,9 @@
 #ifndef SL_CONFIG_H
 #define SL_CONFIG_H
 
+#include "cJSON.h"
 #include "log.h"
+#include "turn.h"
 
 #include <stdint.h>
 
@@ -19,16 +21,28 @@ typedef struct sl_config {
     int allow_lan;
     double state_push_hz;
     sl_log_level log_level;
+    /* Loading */
+    sl_turn_options turn;
+    int empty_payload_on_load;  /* remove payload when an aircraft loads */
+    double default_pax_weight_kg;
+    double default_bag_weight_kg;
+    double bags_per_pax;
 } sl_config;
 
 void sl_config_defaults(sl_config *cfg);
 
 /*
- * Parses a JSON document into cfg. Missing or invalid fields keep their
- * current value (invalid ones are logged). Returns 0 on success, -1 if the
- * text is not a JSON object.
+ * Applies a JSON object to cfg. Missing or invalid fields keep their current
+ * value (invalid ones are logged and counted). Returns the number of invalid
+ * fields, or -1 if json is not an object.
  */
+int sl_config_apply(sl_config *cfg, const cJSON *json);
+
+/* Same for a JSON text. Returns 0 on success, -1 if not a JSON object. */
 int sl_config_parse(sl_config *cfg, const char *json_text);
+
+/* The user-changeable options as sent to the UI (caller frees). */
+cJSON *sl_config_options_json(const sl_config *cfg);
 
 /*
  * Loads the file into cfg (defaults first). If the file does not exist, it is

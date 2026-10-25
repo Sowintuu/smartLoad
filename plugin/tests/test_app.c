@@ -1,0 +1,314 @@
+/*
+ * smartLoad - realistic loading for X-Plane 12
+ * Copyright (C) 2026 smartLoad contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * M1 protocol flows against the app with the mock simulator.
+ */
+#include "test.h"
+#include "test_client.h"
+
+#include <math.h>
+#include <string.h>
+#include <unistd.h>
+
+static const cJSON *payload(const cJSON *msg)
+{
+    return cJSON_GetObjectItemCaseSensitive(msg, "payload");
+}
+
+/* Number at a dotted path inside the payload, NAN if missing. */
+static double num_at(const cJSON *msg, const char *path)
+{
+    const cJSON *node = payload(msg);
+    char buf[128];
+    char *part;
+    char *save = NULL;
+
+    strncpy(buf, path, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = '\0';
+    for (part = strtok_r(buf, ".", &save); part != NULL;
+         part = strtok_r(NULL, ".", &save)) {
+        node = cJSON_GetObjectItemCaseSensitive(node, part);
+    }
+    return cJSON_IsNumber(node) ? node->valuedouble : NAN;
+}
+
+/* Sends a request and returns the ack or error answering it. */
+static cJSON *request(test_client *c, sl_app *app, const char *json)
+{
+    int i;
+
+    client_send(c, json);
+    for (i = 0; i < 50; i++) {
+        cJSON *msg = client_recv(c, app, NULL);
+        const char *type;
+        if (msg == NULL) {
+            return NULL;
+        }
+        type = msg_type(msg);
+        if (cJSON_GetObjectItemCaseSensitive(msg, "id") != NULL
+            && (strcmp(type, "ack") == 0 || strcmp(type, "error") == 0)) {
+            return msg;
+        }
+        cJSON_Delete(msg);
+    }
+    return NULL;
+}
+
+static int is_ack(cJSON *msg)
+{
+    int ok = msg != NULL && strcmp(msg_type(msg), "ack") == 0;
+
+    cJSON_Delete(msg);
+    return ok;
+}
+
+static int error_code_is(cJSON *msg, const char *code)
+{
+    int ok = msg != NULL && strcmp(msg_type(msg), "error") == 0
+             && strcmp(payload_str(msg, "code"), code) == 0;
+
+    cJSON_Delete(msg);
+    return ok;
+}
+
+static cJSON *get_state(test_client *c, sl_app *app)
+{
+    client_send(c, "{\"type\":\"get_state\",\"id\":\"s\"}\n");
+    for (;;) {
+        cJSON *msg = expect(c, app, "state");
+        if (msg == NULL
+            || cJSON_GetObjectItemCaseSensitive(msg, "id") != NULL) {
+            return msg;
+        }
+        cJSON_Delete(msg);
+    }
+}
+
+static void connect_and_greet(test_client *c, sl_app *app)
+{
+    cJSON *msg;
+
+    CHECK(client_connect(c, sl_app_port(app)) == 0);
+    client_send(c, "{\"type\":\"hello\",\"payload\":{\"protocol\":1}}\n");
+    msg = expect(c, app, "welcome");
+    CHECK(msg != NULL);
+    cJSON_Delete(msg);
+}
+
+static void test_aircraft_setup(void)
+{
+    sl_sim_mock mock;
+    sl_app *app;
+    test_client c;
+    cJSON *msg;
+    const cJSON *tanks;
+
+    app = make_app(&mock);
+    /* Parked: the default payload was removed, fuel kept. */
+    CHECK(sl_sim_mock_get(&mock, "sim/flightmodel/weight/m_fixed", 0)
+          == 0.0f);
+    CHECK(sl_sim_mock_get(&mock, "sim/flightmodel/weight/m_fuel", 0)
+          == 1500.0f);
+
+    CHECK(client_connect(&c, sl_app_port(app)) == 0);
+    client_send(&c, "{\"type\":\"hello\",\"payload\":{\"protocol\":1}}\n");
+    msg = expect(&c, app, "options");
+    CHECK(msg != NULL);
+    CHECK(num_at(msg, "loading.fuel_rate_kg_min") == 600.0);
+    cJSON_Delete(msg);
+    msg = expect(&c, app, "aircraft");
+    CHECK(msg != NULL && strcmp(payload_str(msg, "adapter"), "generic") == 0);
+    tanks = cJSON_GetObjectItemCaseSensitive(payload(msg), "tanks");
+    CHECK(cJSON_GetArraySize(tanks) == 3);
+    CHECK(strcmp(cJSON_GetArrayItem(tanks, 1)->child->valuestring,
+                 "Center") == 0);
+    CHECK(fabs(num_at(msg, "limits.fuel_capacity_kg") - 18700.0) < 1.0);
+    cJSON_Delete(msg);
+    msg = expect(&c, app, "state");
+    CHECK(msg != NULL && strcmp(payload_str(msg, "state"), "IDLE") == 0);
+    CHECK(num_at(msg, "current.fuel_kg") == 3000.0);
+    cJSON_Delete(msg);
+    close(c.fd);
+    sl_app_destroy(app);
+
+    /* Session start in the air: payload is kept and counted as cargo. */
+    sl_sim_io sim = sl_sim_mock_init(&mock);
+    sl_config cfg;
+    sl_config_defaults(&cfg);
+    cfg.port = 0;
+    sl_sim_mock_set(&mock, "sim/flightmodel/failures/onground_any", 0, 0);
+    sl_sim_mock_set(&mock, "sim/flightmodel/engine/ENGN_running", 0, 1);
+    app = sl_app_create(&cfg, &sim, NULL);
+    CHECK(sl_sim_mock_get(&mock, "sim/flightmodel/weight/m_fixed", 0)
+          == 1500.0f);
+    connect_and_greet(&c, app);
+    msg = get_state(&c, app);
+    CHECK(msg != NULL && strcmp(payload_str(msg, "state"), "DEPARTED") == 0);
+    CHECK(num_at(msg, "current.cargo_kg") == 1500.0);
+    cJSON_Delete(msg);
+    close(c.fd);
+    sl_app_destroy(app);
+}
+
+static void test_load_and_unload(void)
+{
+    sl_sim_mock mock;
+    sl_app *app = make_app(&mock);
+    test_client c;
+    cJSON *msg;
+    float fuel;
+
+    connect_and_greet(&c, app);
+
+    CHECK(error_code_is(request(&c, app,
+                                "{\"type\":\"start\",\"id\":1}\n"),
+                        "no_loadsheet"));
+    CHECK(error_code_is(
+        request(&c, app,
+                "{\"type\":\"set_loadsheet\",\"id\":2,"
+                "\"payload\":{\"pax\":100}}\n"),
+        "bad_value"));
+    CHECK(error_code_is(
+        request(&c, app,
+                "{\"type\":\"set_loadsheet\",\"id\":3,"
+                "\"payload\":{\"pax\":10.5,\"block_fuel_kg\":1}}\n"),
+        "bad_value"));
+    CHECK(error_code_is(
+        request(&c, app,
+                "{\"type\":\"set_loadsheet\",\"id\":4,"
+                "\"payload\":{\"pax\":5000,\"block_fuel_kg\":1}}\n"),
+        "bad_value"));
+
+    /* Bags default to bags_per_pax (1.0) x pax. */
+    CHECK(is_ack(request(
+        &c, app,
+        "{\"type\":\"set_loadsheet\",\"id\":5,\"payload\":{"
+        "\"pax\":120,\"pax_weight_kg\":80,\"cargo_kg\":800,"
+        "\"block_fuel_kg\":9000,\"source\":\"manual\","
+        "\"flight\":{\"callsign\":\"TEST1\",\"origin\":\"EDDM\","
+        "\"destination\":\"LEPA\"}}}\n")));
+    msg = get_state(&c, app);
+    CHECK(strcmp(payload_str(msg, "state"), "PLANNED") == 0);
+    CHECK(num_at(msg, "loadsheet.bags.count") == 120.0);
+    CHECK(num_at(msg, "target.pax") == 120.0);
+    CHECK(num_at(msg, "target.fuel_kg") == 9000.0);
+    cJSON_Delete(msg);
+
+    CHECK(error_code_is(
+        request(&c, app,
+                "{\"type\":\"set_time_factor\",\"id\":6,"
+                "\"payload\":{\"factor\":3}}\n"),
+        "bad_value"));
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_time_factor\",\"id\":7,"
+                         "\"payload\":{\"factor\":0}}\n")));
+    CHECK(error_code_is(
+        request(&c, app,
+                "{\"type\":\"start\",\"id\":8,"
+                "\"payload\":{\"ops\":[\"pax\",\"tea\"]}}\n"),
+        "bad_value"));
+    CHECK(is_ack(request(&c, app, "{\"type\":\"start\",\"id\":9}\n")));
+
+    msg = get_state(&c, app);
+    CHECK(strcmp(payload_str(msg, "state"), "LOADED") == 0);
+    CHECK(num_at(msg, "weights.payload_kg") == 120 * 80 + 120 * 15 + 800);
+    cJSON_Delete(msg);
+    CHECK(fabsf(sl_sim_mock_get(&mock, "sim/flightmodel/weight/m_fixed", 0)
+                - (120 * 80 + 120 * 15 + 800)) < 0.5f);
+    fuel = sl_sim_mock_get(&mock, "sim/flightmodel/weight/m_fuel", 0)
+           + sl_sim_mock_get(&mock, "sim/flightmodel/weight/m_fuel", 1)
+           + sl_sim_mock_get(&mock, "sim/flightmodel/weight/m_fuel", 2);
+    CHECK(fabsf(fuel - 9000.0f) < 0.5f);
+
+    /* Fuel burnt by the sim is picked up. */
+    sl_sim_mock_set(&mock, "sim/flightmodel/weight/m_fuel", 0, 4000.0f);
+    msg = get_state(&c, app);
+    CHECK(num_at(msg, "current.fuel_kg") < 9000.0);
+    cJSON_Delete(msg);
+
+    CHECK(is_ack(request(&c, app, "{\"type\":\"deboard\",\"id\":10}\n")));
+    msg = get_state(&c, app);
+    CHECK(strcmp(payload_str(msg, "state"), "IDLE") == 0);
+    cJSON_Delete(msg);
+    CHECK(sl_sim_mock_get(&mock, "sim/flightmodel/weight/m_fixed", 0)
+          == 0.0f);
+    CHECK(error_code_is(request(&c, app,
+                                "{\"type\":\"deboard\",\"id\":11}\n"),
+                        "nothing_to_unload"));
+
+    close(c.fd);
+    sl_app_destroy(app);
+}
+
+static void test_real_time_and_options(void)
+{
+    sl_sim_mock mock;
+    sl_app *app = make_app(&mock);
+    test_client c;
+    cJSON *msg;
+    int i;
+
+    connect_and_greet(&c, app);
+    CHECK(error_code_is(
+        request(&c, app,
+                "{\"type\":\"set_options\",\"id\":1,"
+                "\"payload\":{\"loading\":{\"sequence\":\"random\"}}}\n"),
+        "bad_value"));
+    CHECK(is_ack(request(
+        &c, app,
+        "{\"type\":\"set_options\",\"id\":2,\"payload\":{\"loading\":"
+        "{\"sequence\":\"parallel\",\"fuel_rate_kg_min\":1000}}}\n")));
+    msg = expect(&c, app, "options");
+    CHECK(msg != NULL
+          && strcmp(cJSON_GetObjectItemCaseSensitive(
+                        cJSON_GetObjectItemCaseSensitive(payload(msg),
+                                                         "loading"),
+                        "sequence")
+                        ->valuestring,
+                    "parallel") == 0);
+    cJSON_Delete(msg);
+
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_loadsheet\",\"id\":3,\"payload\":"
+                         "{\"pax\":60,\"block_fuel_kg\":5000}}\n")));
+    CHECK(is_ack(request(&c, app, "{\"type\":\"start\",\"id\":4}\n")));
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_time_factor\",\"id\":5,"
+                         "\"payload\":{\"factor\":10}}\n")));
+    /* 15 real seconds at 10x = 150 simulated seconds. */
+    g_recv_dt = 0.0;
+    for (i = 0; i < 150; i++) {
+        sl_app_tick(app, 0.1);
+        mock.time += 0.1;
+    }
+    msg = get_state(&c, app);
+    CHECK(strcmp(payload_str(msg, "state"), "LOADING") == 0);
+    CHECK(num_at(msg, "current.pax") > 0.0);
+    CHECK(num_at(msg, "current.fuel_kg") > 3000.0);
+    CHECK(num_at(msg, "eta_s") > 0.0);
+    CHECK(num_at(msg, "ops.fuel.progress") > 0.0);
+    cJSON_Delete(msg);
+
+    CHECK(is_ack(request(&c, app, "{\"type\":\"pause\",\"id\":6}\n")));
+    msg = get_state(&c, app);
+    CHECK(strcmp(payload_str(msg, "state"), "PAUSED") == 0);
+    cJSON_Delete(msg);
+    CHECK(is_ack(request(&c, app, "{\"type\":\"instant\",\"id\":7}\n")));
+    msg = get_state(&c, app);
+    CHECK(strcmp(payload_str(msg, "state"), "LOADED") == 0);
+    CHECK(num_at(msg, "current.pax") == 60.0);
+    cJSON_Delete(msg);
+    g_recv_dt = 0.01;
+
+    close(c.fd);
+    sl_app_destroy(app);
+}
+
+void test_app(void)
+{
+    test_aircraft_setup();
+    test_load_and_unload();
+    test_real_time_and_options();
+}

@@ -5,7 +5,6 @@
  *
  * Interface for all simulator access. The core never calls XPLM directly, so
  * it can run against the mock implementation in tests and in the dev host.
- * It grows with every milestone (datarefs, commands, ...).
  */
 #ifndef SL_SIM_IO_H
 #define SL_SIM_IO_H
@@ -23,6 +22,9 @@ typedef struct sl_sim_versions {
     int xplm;    /* e.g. 411 */
 } sl_sim_versions;
 
+/* Opaque dataref handle, NULL = not found. */
+typedef void *sl_dataref;
+
 typedef struct sl_sim_io {
     void *ctx;
     /* Simulator time in seconds, monotonic while the sim runs. */
@@ -32,6 +34,19 @@ typedef struct sl_sim_io {
     /* Identity of the user aircraft. */
     void (*aircraft_info)(void *ctx, sl_aircraft_info *out);
     void (*versions)(void *ctx, sl_sim_versions *out);
+
+    /* Datarefs. Getters return 0 for a NULL handle. */
+    sl_dataref (*find)(void *ctx, const char *name);
+    int (*get_i)(void *ctx, sl_dataref ref);
+    float (*get_f)(void *ctx, sl_dataref ref);
+    void (*set_f)(void *ctx, sl_dataref ref, float value);
+    /* Array access; returns the number of elements read. */
+    int (*get_vf)(void *ctx, sl_dataref ref, float *out, int offset,
+                  int count);
+    int (*get_vi)(void *ctx, sl_dataref ref, int *out, int offset,
+                  int count);
+    void (*set_vf)(void *ctx, sl_dataref ref, const float *values,
+                   int offset, int count);
 } sl_sim_io;
 
 #endif /* SL_SIM_IO_H */

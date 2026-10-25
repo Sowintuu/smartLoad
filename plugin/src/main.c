@@ -126,7 +126,7 @@ PLUGIN_API int XPluginEnable(void)
     sl_log_set_level(cfg.log_level);
 
     sim = sl_sim_xplm_init();
-    g_app = sl_app_create(&cfg, &sim);
+    g_app = sl_app_create(&cfg, &sim, cfg_path);
     if (g_app == NULL) {
         SL_ERROR("out of memory, plugin not enabled");
         return 0;

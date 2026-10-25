@@ -2,7 +2,7 @@
 
 | Item | Value |
 |---|---|
-| Document version | 0.2 (draft) |
+| Document version | 0.3 (draft) |
 | Status | For review |
 | Target simulator | X-Plane 12 (XPLM SDK 4.x) |
 | First platform | Linux x86_64; Windows and macOS later |
@@ -207,20 +207,19 @@ Profiles can also be placed in the aircraft folder as
 | Module | Responsibility |
 |---|---|
 | `main.c` | `XPluginStart/Stop/Enable/Disable/ReceiveMessage`, flight-loop registration, menu, commands. |
-| `sim_io` | Interface (struct of function pointers) for all sim access: find/read/write datarefs, run commands, sim time, pause state. XPLM implementation + mock implementation for tests. |
-| `aircraft` | Detects the loaded aircraft (path, ICAO, author, description), reads sim-provided data, selects adapter and profile. Reacts to `XPLM_MSG_PLANE_LOADED` / `PLANE_UNLOADED`. |
-| `profile` | Loads, validates and merges JSON profiles; fills gaps with sim values and defaults. |
-| `adapter_toliss` | Reads/writes load via ToLiss-specific datarefs/commands. |
-| `adapter_generic` | Reads/writes load via standard X-Plane datarefs. |
-| `loadsheet` | Data model of target load and current load. |
+| `sim_io` | Interface (struct of function pointers) for all sim access: find/read/write datarefs, run commands, sim time, pause state. XPLM implementation (`sim_io_xplm`) + mock implementation (`sim_io_mock`) for tests and the dev host. |
+| `app` | Owns server, adapter and turnaround; detects the aircraft on `XPLM_MSG_PLANE_LOADED`; protocol dispatch (JSON ↔ internal structs). |
+| `adapter` | Adapter interface; `adapter_generic` (standard X-Plane datarefs), later `adapter_toliss`. |
+| `profile` | (M4) Loads, validates and merges JSON profiles; fills gaps with sim values and defaults. |
+| `load` | Layout (zones, holds, tanks), load state, loadsheet, distribution of a loadsheet. |
 | `engine` | Time-based simulation of all operations (section 7). |
-| `ground` | Flight-phase detection, chocks and GPU logic (section 8). |
-| `state` | Overall state machine (section 6). |
+| `turn` | Turnaround state machine incl. departure/arrival detection (sections 6, 8.2). |
+| `phase` | Flight-phase inputs (on ground, ground speed, engines, brake, beacon). |
+| `ground` | (M3) Chocks and GPU logic (section 8). |
 | `net` | TCP server, framing, client management. |
-| `protocol` | JSON ↔ internal structs, message dispatch. |
-| `config` | Plugin settings (port, LAN access, defaults). |
+| `config` | Plugin settings (port, LAN access, loading options). |
 | `log` | Logging to `Log.txt` (prefix `smartLoad:`) and `smartLoad.log`, with levels. |
-| `rng` | Small seeded PRNG (e.g. xorshift / PCG) for realistic variation. |
+| `rng` | Small seeded PRNG (xorshift64*) for realistic variation. |
 
 ### 5.3 Flight loop
 
@@ -301,7 +300,7 @@ state, smartLoad publishes read-only datarefs:
 | `IDLE` | No loadsheet, nothing running. Current load reflects whatever is in the aircraft. |
 | `PLANNED` | A loadsheet is set but not started. |
 | `LOADING` | At least one load operation is running. |
-| `PAUSED` | Operations paused by user, sim pause, or a safety rule. |
+| `PAUSED` | Operations paused by the user. (A sim pause or a safety rule blocks operations without changing the state.) |
 | `LOADED` | All targets reached. Final loadsheet available. Departure rules active. |
 | `DEPARTED` | Aircraft has engines running and/or has moved. No loading allowed. |
 | `ARRIVED` | Arrival rule satisfied (section 8.2). Chocks/GPU placed. |
@@ -314,13 +313,24 @@ Notes:
 - If X-Plane starts the session with the aircraft on the ground and engines
   off ("cold & dark" or "at gate"), the state is `IDLE`. If it starts in the
   air or with engines running, the state is `DEPARTED`.
-- Fuel burn during flight is not touched by smartLoad.
+- **Aircraft load:** when an aircraft is loaded on the ground with engines
+  off, its payload is set to 0 (empty cabin and holds) and its fuel is kept
+  (option `empty_payload_on_load`, default on). In the air or with engines
+  running, the existing payload is kept and counted as freight, because pax
+  and cargo cannot be told apart.
+- A loadsheet set in `DEPARTED` or `UNLOADING` is stored and applied after
+  the arrival or when unloading is complete (state `PLANNED` then).
+- Fuel burn during flight is not touched by smartLoad; while no fuel
+  operation is running, smartLoad takes the fuel per tank from the sim.
 
 ### 6.2 Operations
 
-Each operation (boarding, fuelling, …) has its own small state:
-`WAITING → RUNNING → (PAUSED) → DONE`, plus `BLOCKED` with a reason (e.g.
-"door closed", "fuelling not allowed during boarding", "aircraft moving").
+Each operation (passengers, cargo, fuel) has its own small state:
+`idle → waiting → setup → running → done`. *waiting* = not its turn yet
+(sequence, 7.1); *setup* = doors opening / loaders positioning / fuel truck
+connecting. In addition, an operation can be **blocked** with a reason
+("aircraft moving", "engines running", later "door closed"); it continues
+automatically when the reason is gone.
 
 ---
 
@@ -409,7 +419,8 @@ Expert options:
 ### 7.5 Time factor
 
 - 1×, 2×, 5×, 10×, **instant**. Changeable at any time.
-- Instant completes all running operations in the next tick.
+- Instant completes all operations in the next tick, except operations
+  blocked by a safety rule. **Finish now** does the same once.
 - The time factor scales the engine only, not X-Plane.
 
 ### 7.6 Limits and safety rules
@@ -436,6 +447,25 @@ If the weights are changed by something else while smartLoad is in control
 smartLoad detects the difference (beyond a tolerance), pauses its operations,
 takes the new values as "current load" and informs the UI. It never fights
 another tool.
+
+### 7.8 Default timing
+
+Values implemented in M1 (all simulated time, i.e. divided by the time
+factor in real time). Rates are drawn per run within the given range;
+setup times vary by ±30 %.
+
+| Item | Default |
+|---|---|
+| Boarding start (realistic sequence) | when fuelling is done, at the latest 10 min after start (`boarding_delay_min`) |
+| Setup | doors 30 s, cargo loaders 60 s, fuel truck 90 s |
+| Boarding | 12–18 pax/min per door, random arrivals (Poisson); first 10 % at 60 % speed, last 5 % at 40 % |
+| Deboarding | 18–25 pax/min per door |
+| Freight | 300 kg/min, ±20 % changing every minute |
+| Bags | 20 per minute; 85 % can be loaded before boarding, the rest follows the boarding progress. Unloading: bags first, then freight |
+| Fuel | 600 kg/min (`fuel_rate_kg_min`), 30 s ramp-up, slowing to 30 % in the last 15 s of flow |
+
+Example (A319, 150 pax, 120 bags, 1 t freight, 7.8 t fuel): fuel and cargo
+start at once, boarding at 10 min, everything done after about 22 min.
 
 ---
 
@@ -585,7 +615,13 @@ Uses standard X-Plane 12 datarefs (to verify for each in testing):
 | GPU | `sim/cockpit/electrical/gpu_on` / commands `sim/electrical/GPU_on`, `GPU_off` |
 | Chocks | XP12 default chocks dataref if available (tbd), else profile only |
 
+Tank names and sequence without a profile come from the tank positions
+(`sim/aircraft/overflow/acf_tank_X`): tanks within 0.5 m of the centre line
+are centre tanks and are filled after the wing tanks.
+
 Payload handling:
+- M1 writes all payload to `m_fixed`; payload stations follow with profiles
+  (M5).
 - If the aircraft defines XP12 payload stations, passengers, bags and cargo
   are written to the stations defined in the profile (or matched by station
   name). This gives a correct CG.
@@ -741,13 +777,14 @@ named. Unit conversion is done only in the UI.
 | `get_state` | – | Request a full `state` message. |
 | `get_aircraft` | – | Request `aircraft` (identity, adapter, profile, capabilities, limits). |
 | `set_loadsheet` | loadsheet (11.5) | Set or change the target. |
-| `start` | `{ops: ["fuel","cargo","boarding"] \| "all"}` | Start operations. |
-| `pause` / `resume` | `{ops?}` | Pause/resume all or selected operations. |
-| `abort` | `{ops?}` | Stop operations, keep current load. |
-| `deboard` | – | Start deboarding + unloading. |
-| `instant` | `{ops?}` | Finish operations instantly. |
+| `start` | `{ops: ["pax","cargo","fuel"] \| "all"}` | Start operations (default all). |
+| `pause` / `resume` | – | Pause/resume all operations. |
+| `abort` | – | Stop operations, keep current load. |
+| `deboard` | – | Start deboarding + unloading (fuel stays). |
+| `instant` | – | Finish operations now ("Finish now"). |
 | `set_time_factor` | `{factor: 1\|2\|5\|10\|0}` | `0` = instant. |
-| `set_options` | options object | Sequencing, auto rules, safety options, rates. |
+| `get_options` | – | Request `options`. |
+| `set_options` | same structure as `options` (only changed fields) | Sequencing, safety options, rates; saved in `smartLoad.json`. |
 | `ground` | `{chocks?: bool, gpu?: bool}` | Manual chocks/GPU. |
 | `ready_for_departure` | – | Enable departure rules. |
 | `probe` | – | Run dataref probe, reply `probe_result`. |
@@ -758,29 +795,79 @@ named. Unit conversion is done only in the UI.
 | Type | Content |
 |---|---|
 | `welcome` | plugin version, protocol version, sim version |
-| `ack` / `error` | reply to a request (`id`, error `code` + `message`) |
+| `ack` / `error` | reply to a request: `ack {request}`, `error {code, message}`, both with the request `id` |
+| `options` | `{continue_when_paused, loading: {sequence, fuel_with_pax, pause_fuel_engines_running, boarding_delay_min, fuel_rate_kg_min, empty_payload_on_load, default_pax_weight_kg, default_bag_weight_kg, bags_per_pax}}`; sent after `welcome` and after every change |
 | `aircraft` | identity, adapter name, profile id/status, capabilities (chocks, gpu, per-zone pax, per-hold cargo, …), limits, tanks, zones, holds, doors |
 | `state` | overall state, operations (state, progress, ETA, blocked reason), current vs. target load per zone/hold/tank, weights (ZFW, TOW, CG if available), chocks, gpu, time factor, phase inputs (on ground, GS, park brake, engines, beacon) |
 | `event` | `{level: info\|warning\|error, code, message, time}` e.g. `BOARDING_COMPLETE`, `FUEL_COMPLETE`, `LIMIT_MZFW`, `EXTERNAL_CHANGE`, `ARRIVED`, `CHOCKS_ON` |
 | `probe_result` | list of checked datarefs/commands with results |
+
+After `hello` the plugin sends `welcome`, `options`, `aircraft` and `state`.
+`state` is pushed at `state_push_hz` and right after every command.
+
+`state` payload (M1):
+
+```json
+{
+  "state": "LOADING", "paused": false, "time_factor": 1,
+  "sim_paused": false, "sim_time": 1234.5, "clients": 1,
+  "loadsheet": { "...": "as 11.5" }, "loadsheet_pending": false,
+  "ops": {
+    "pax":   { "status": "running", "direction": "load", "progress": 0.35,
+               "eta_s": 420, "blocked": null },
+    "cargo": { "...": "same" }, "fuel": { "...": "same" }
+  },
+  "eta_s": 610,
+  "current": { "pax": 48, "pax_zones": [48], "bags": 90, "cargo_kg": 1000,
+               "holds": [{ "bags": 90, "cargo_kg": 1000 }],
+               "fuel_kg": 7800, "tanks": [3900, 0, 3900] },
+  "target":  { "...": "same structure" },
+  "weights": { "oew_kg": 40800, "payload_kg": 6382, "zfw_kg": 47182,
+               "fuel_kg": 7800, "total_kg": 54982, "mzfw_kg": null,
+               "mtow_kg": 75500 },
+  "phase": { "on_ground": true, "groundspeed_kt": 0, "engines_running": false,
+             "parking_brake": true, "beacon": false }
+}
+```
+
+`eta_s` is in real seconds at the current time factor (`null` if nothing is
+running). Masses have 0.1 kg resolution.
+
+Event codes (M1): `LOADING_STARTED`, `LOADING_COMPLETE`, `LOADING_ABORTED`,
+`UNLOADING_STARTED`, `UNLOADING_COMPLETE`, `UNLOADING_ABORTED`,
+`BOARDING_COMPLETE`, `DEBOARDING_COMPLETE`, `CARGO_LOADED`,
+`CARGO_UNLOADED`, `FUELLING_COMPLETE`, `DEFUELLING_COMPLETE`, `OP_BLOCKED`,
+`DEPARTED`, `ARRIVED`, `LIMIT_SEATS`, `LIMIT_FUEL`, `LIMIT_HOLD`,
+`LIMIT_MZFW`, `LIMIT_MTOW`.
+
+Error codes: `bad_json`, `bad_message`, `hello_required`,
+`protocol_unsupported`, `unknown_type`, `not_implemented`, `bad_value`,
+`too_many_clients`, `aircraft_not_supported`, `no_loadsheet`,
+`not_on_ground`, `aircraft_departed`, `busy_unloading`, `nothing_to_unload`,
+`invalid_state`.
 
 ### 11.5 Loadsheet object
 
 ```json
 {
   "source": "simbrief | manual",
-  "flight": { "callsign": "DLH4AB", "origin": "EDDM", "destination": "LEPA", "ofp_id": "..." },
-  "pax": { "total": 138, "zones": null, "distribution": "even" },
+  "flight": { "callsign": "DLH4AB", "origin": "EDDM", "destination": "LEPA" },
+  "pax": 138,
   "pax_weight_kg": 84,
   "bags": { "count": 125, "weight_kg": 15 },
   "cargo_kg": 1200,
-  "holds": null,
-  "block_fuel_kg": 7800,
-  "options": { "no_show_pct": 0 }
+  "block_fuel_kg": 7800
 }
 ```
 
-`zones` / `holds`: optional manual distribution (Expert); `null` = automatic.
+Required: `pax` (0–999, whole number) and `block_fuel_kg` (0–500000).
+Optional: `pax_weight_kg` (30–200, default from the options), `bags`
+(`count` 0–2000 default `bags_per_pax` × pax, `weight_kg` 0–100 default from
+the options), `cargo_kg` (freight without bags, 0–200000, default 0),
+`source`, `flight`.
+
+Planned for the Expert view (M5): `pax_zones`, `holds` (manual
+distribution), `distribution` mode, `options.no_show_pct`.
 
 ### 11.6 Versioning
 
@@ -892,16 +979,21 @@ weights, window geometry, last loadsheet.
     "session_start_ground_services": true
   },
   "loading": {
-    "fuel_with_pax": true,
     "sequence": "realistic",
+    "fuel_with_pax": true,
     "pause_fuel_engines_running": true,
+    "boarding_delay_min": 10,
+    "fuel_rate_kg_min": 600,
+    "empty_payload_on_load": true,
     "default_pax_weight_kg": 84,
     "default_bag_weight_kg": 15,
-    "bags_per_pax": 1.0,
-    "fuel_rate_kg_min": 600
+    "bags_per_pax": 1.0
   }
 }
 ```
+
+`sequence`: `realistic` (7.1) or `parallel`. The `auto` section is used from
+M3 on.
 
 Options set from the UI (`set_options`) are saved here, so the plugin keeps
 them across sessions even without the UI.
@@ -952,11 +1044,29 @@ smartLoad/
   protocol, using the mock `sim_io` (simulated time, scripted phase inputs).
 - Python tests for SimBrief parsing (with stored sample OFP JSON), unit
   conversion and protocol client.
-- A small **fake plugin server** in Python (`ui/tools/fake_plugin.py`) that
-  speaks the protocol, so the UI can be developed and tested without
-  X-Plane.
-- Build check: plugin compiles warning-free (`-Wall -Wextra`).
-- Later: GitHub Actions for Linux, Windows, macOS builds.
+- **Dev host** (`plugin/build/smartload_devhost`): the real plugin core with
+  a mock simulator. Commands on stdin change the simulated aircraft
+  (`depart`, `arrive`, `gs 5`, `engines 1`, `fuel 2000`, ...). The UI tests
+  use it for end-to-end tests.
+- A small **fake plugin server** in Python (`ui/tools/fake_plugin.py`)
+  covering the handshake only (no C build needed).
+- Build check: plugin compiles warning-free (`-Wall -Wextra -Wpedantic`),
+  tests also run with AddressSanitizer/UBSan.
+- Python: PEP 8 checked with flake8.
+
+### 16.3 Continuous integration (planned)
+
+GitHub Actions are added when they are needed (at the latest for M6).
+Local builds are used until then. Plan:
+
+| Job | Runner | Steps |
+|---|---|---|
+| `plugin-linux` | ubuntu-latest | configure (SDK download, cached), build plugin + tests + dev host, `ctest`; second build with ASan/UBSan |
+| `ui` | ubuntu-latest, Python 3.10 and latest | install Qt system libraries, build dev host, `pip install -e ui[dev]`, flake8, pytest (offscreen) |
+| `plugin-windows` / `plugin-macos` | windows-latest / macos-latest | from M6: build `win_x64` / `mac_x64` (universal) |
+| `release` | on tag `v*` | zip `smartLoad/` (all platforms + profiles) and the UI package, attach to a GitHub release |
+
+Triggers: push to `main`, pull requests, tags.
 
 ### 16.2 Test session with X-Plane (later)
 
@@ -979,16 +1089,16 @@ Checklist (to be expanded into `docs/TESTPLAN.md`):
 
 ## 17. Milestones
 
-| # | Content |
-|---|---|
-| M0 | Repo skeleton, CMake build, plugin loads/unloads, logging, TCP server with `hello`/`welcome`, Python UI connects. Fake plugin server. |
-| M1 | Generic adapter, loading engine (pax/cargo/fuel), state machine, time factor, Simple view. |
-| M2 | SimBrief import, Standard view, final loadsheet, limits. |
-| M3 | Ground services (arrival/departure rules), commands, published datarefs. |
-| M4 | ToLiss adapter + A319/A346 profiles (candidate datarefs), dataref probe, profile export. |
-| M5 | Expert view, zones/doors/holds details, external change detection. |
-| T1 | **Test session with X-Plane** (Linux), fix datarefs and tuning. |
-| M6 | Windows and macOS builds, packaging, README/user guide, first public release (GPL). |
+| # | Content | Status |
+|---|---|---|
+| M0 | Repo skeleton, CMake build, plugin loads/unloads, logging, TCP server with `hello`/`welcome`, Python UI connects. Fake plugin server. | done |
+| M1 | Generic adapter, loading engine (pax/cargo/fuel), state machine (incl. departure/arrival detection), time factor, Simple view. | done |
+| M2 | SimBrief import, Standard view, final loadsheet, limits. | |
+| M3 | Ground services (chocks/GPU, auto-deboard), commands, published datarefs. | |
+| M4 | ToLiss adapter + A319/A346 profiles (candidate datarefs), dataref probe, profile export. | |
+| M5 | Expert view, zones/doors/holds details, payload stations, external change detection. | |
+| T1 | **Test session with X-Plane** (Linux), fix datarefs and tuning. | |
+| M6 | Windows and macOS builds, CI, packaging, README/user guide, first public release (GPL). | |
 
 ---
 
@@ -1003,3 +1113,4 @@ Checklist (to be expanded into `docs/TESTPLAN.md`):
 | O-5 | CG / %MAC | Shown only where the aircraft provides it (ToLiss) or the profile has arms + MAC data. |
 | O-6 | Start of UI from plugin | Launching the Python UI from the X-Plane menu (nice to have). |
 | O-7 | UI packaging | pip install for v1; standalone executables later. |
+| O-8 | Generic datarefs | All names in 8.1 and 9.3 (incl. `acf_tank_X`, `ENGN_running`) to be verified in T1. |

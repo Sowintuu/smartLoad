@@ -5,8 +5,10 @@ X-Plane 12, with SimBrief import and automatic chocks / ground power handling.
 Priority aircraft: ToLiss A319 and A340-600; other aircraft via a generic
 adapter and JSON profiles.
 
-Status: **milestone M0** (skeleton: plugin loads, TCP connection, control
-window). See [docs/SPEC.md](docs/SPEC.md) for the full specification.
+Status: **milestone M1** – real-time loading of passengers, bags, cargo and
+fuel for any aircraft (generic adapter), Simple view in the control window.
+Not yet tested inside X-Plane. See [docs/SPEC.md](docs/SPEC.md) for the full
+specification and the milestones.
 
 ## Repository layout
 
@@ -45,8 +47,21 @@ with the prefix `smartLoad:`.
 ## Development without X-Plane
 
 `plugin/build/smartload_devhost` runs the plugin core with a simulated
-aircraft and listens on the normal port (52525). Start it and connect the
-UI to it. `ui/tools/fake_plugin.py` is a pure-Python stand-in.
+A319-like aircraft parked at a gate and listens on the normal port (52525).
+Start it, then start the UI. Type commands into the dev host terminal to
+change the simulated aircraft:
+
+| Command | Effect |
+|---|---|
+| `depart` | engines running, beacon on, parking brake released |
+| `arrive` | on ground, stopped, parking brake set, engines and beacon off |
+| `gs <kt>` | ground speed (loading pauses while moving) |
+| `engines 0\|1`, `brake 0\|1`, `beacon 0\|1`, `ground 0\|1` | single inputs |
+| `pause 0\|1` | simulator pause |
+| `fuel <kg>` | fuel of every tank (fuel burn) |
+| `status`, `help` | show values / commands |
+
+`ui/tools/fake_plugin.py` is a pure-Python stand-in for the handshake only.
 
 ## License
 

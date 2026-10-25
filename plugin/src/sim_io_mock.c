@@ -8,6 +8,66 @@
 #include <stdio.h>
 #include <string.h>
 
+static sl_mock_ref *lookup(const sl_sim_mock *mock, const char *name)
+{
+    int i;
+
+    for (i = 0; i < mock->n_refs; i++) {
+        if (strcmp(mock->refs[i].name, name) == 0) {
+            return (sl_mock_ref *)&mock->refs[i];
+        }
+    }
+    return NULL;
+}
+
+void sl_sim_mock_define(sl_sim_mock *mock, const char *name, int size)
+{
+    sl_mock_ref *ref = lookup(mock, name);
+
+    if (ref == NULL) {
+        if (mock->n_refs >= SL_MOCK_MAX_REFS) {
+            return;
+        }
+        ref = &mock->refs[mock->n_refs++];
+    }
+    memset(ref, 0, sizeof(*ref));
+    snprintf(ref->name, sizeof(ref->name), "%s", name);
+    ref->size = size < 1 ? 1 : (size > SL_MOCK_MAX_VALUES
+                                    ? SL_MOCK_MAX_VALUES : size);
+}
+
+void sl_sim_mock_remove(sl_sim_mock *mock, const char *name)
+{
+    sl_mock_ref *ref = lookup(mock, name);
+
+    if (ref != NULL) {
+        /* Keep handles of other refs stable: just make it unfindable. */
+        ref->name[0] = '\0';
+    }
+}
+
+void sl_sim_mock_set(sl_sim_mock *mock, const char *name, int index,
+                     float value)
+{
+    sl_mock_ref *ref = lookup(mock, name);
+
+    if (ref != NULL && index >= 0 && index < ref->size) {
+        ref->values[index] = value;
+    }
+}
+
+float sl_sim_mock_get(const sl_sim_mock *mock, const char *name, int index)
+{
+    const sl_mock_ref *ref = lookup(mock, name);
+
+    if (ref != NULL && index >= 0 && index < ref->size) {
+        return ref->values[index];
+    }
+    return 0.0f;
+}
+
+/* ---- sim_io callbacks --------------------------------------------------- */
+
 static double mock_sim_time(void *ctx)
 {
     return ((sl_sim_mock *)ctx)->time;
@@ -28,8 +88,119 @@ static void mock_versions(void *ctx, sl_sim_versions *out)
     *out = ((sl_sim_mock *)ctx)->versions;
 }
 
+static sl_dataref mock_find(void *ctx, const char *name)
+{
+    if (name == NULL || name[0] == '\0') {
+        return NULL;
+    }
+    return lookup(ctx, name);
+}
+
+static int mock_get_i(void *ctx, sl_dataref ref)
+{
+    (void)ctx;
+    return ref != NULL ? (int)((sl_mock_ref *)ref)->values[0] : 0;
+}
+
+static float mock_get_f(void *ctx, sl_dataref ref)
+{
+    (void)ctx;
+    return ref != NULL ? ((sl_mock_ref *)ref)->values[0] : 0.0f;
+}
+
+static void mock_set_f(void *ctx, sl_dataref ref, float value)
+{
+    (void)ctx;
+    if (ref != NULL) {
+        ((sl_mock_ref *)ref)->values[0] = value;
+    }
+}
+
+static int clamp_range(const sl_mock_ref *r, int offset, int count)
+{
+    if (offset < 0 || offset >= r->size) {
+        return 0;
+    }
+    return offset + count > r->size ? r->size - offset : count;
+}
+
+static int mock_get_vf(void *ctx, sl_dataref ref, float *out, int offset,
+                       int count)
+{
+    sl_mock_ref *r = ref;
+    int n;
+    int i;
+
+    (void)ctx;
+    if (r == NULL) {
+        return 0;
+    }
+    n = clamp_range(r, offset, count);
+    for (i = 0; i < n; i++) {
+        out[i] = r->values[offset + i];
+    }
+    return n;
+}
+
+static int mock_get_vi(void *ctx, sl_dataref ref, int *out, int offset,
+                       int count)
+{
+    sl_mock_ref *r = ref;
+    int n;
+    int i;
+
+    (void)ctx;
+    if (r == NULL) {
+        return 0;
+    }
+    n = clamp_range(r, offset, count);
+    for (i = 0; i < n; i++) {
+        out[i] = (int)r->values[offset + i];
+    }
+    return n;
+}
+
+static void mock_set_vf(void *ctx, sl_dataref ref, const float *values,
+                        int offset, int count)
+{
+    sl_mock_ref *r = ref;
+    int n;
+    int i;
+
+    (void)ctx;
+    if (r == NULL) {
+        return;
+    }
+    n = clamp_range(r, offset, count);
+    for (i = 0; i < n; i++) {
+        r->values[offset + i] = values[i];
+    }
+}
+
+/* ---- defaults ----------------------------------------------------------- */
+
+static void define_value(sl_sim_mock *mock, const char *name, float value)
+{
+    sl_sim_mock_define(mock, name, 1);
+    sl_sim_mock_set(mock, name, 0, value);
+}
+
+static void define_array(sl_sim_mock *mock, const char *name, int size,
+                         const float *values, int n)
+{
+    int i;
+
+    sl_sim_mock_define(mock, name, size);
+    for (i = 0; i < n; i++) {
+        sl_sim_mock_set(mock, name, i, values[i]);
+    }
+}
+
 sl_sim_io sl_sim_mock_init(sl_sim_mock *mock)
 {
+    static const float tank_rat[3] = {0.33f, 0.34f, 0.33f};
+    static const float tank_x[3] = {-5.0f, 0.0f, 5.0f};
+    static const float fuel[3] = {1500.0f, 0.0f, 1500.0f};
     sl_sim_io io;
 
     memset(mock, 0, sizeof(*mock));
@@ -45,10 +216,34 @@ sl_sim_io sl_sim_mock_init(sl_sim_mock *mock)
     mock->versions.xplane = 12000;
     mock->versions.xplm = 411;
 
+    /* Aircraft */
+    define_value(mock, "sim/aircraft/weight/acf_m_empty", 40800.0f);
+    define_value(mock, "sim/aircraft/weight/acf_m_max", 75500.0f);
+    define_value(mock, "sim/aircraft/weight/acf_m_fuel_tot", 18700.0f);
+    define_array(mock, "sim/aircraft/overflow/acf_tank_rat", 9, tank_rat, 3);
+    define_array(mock, "sim/aircraft/overflow/acf_tank_X", 9, tank_x, 3);
+    define_value(mock, "sim/aircraft/engine/acf_num_engines", 2.0f);
+    /* Weights */
+    define_array(mock, "sim/flightmodel/weight/m_fuel", 9, fuel, 3);
+    define_value(mock, "sim/flightmodel/weight/m_fixed", 1500.0f);
+    /* Phase: parked at the gate, cold and dark */
+    define_value(mock, "sim/flightmodel/failures/onground_any", 1.0f);
+    define_value(mock, "sim/flightmodel/position/groundspeed", 0.0f);
+    define_array(mock, "sim/flightmodel/engine/ENGN_running", 16, NULL, 0);
+    define_value(mock, "sim/cockpit2/controls/parking_brake_ratio", 1.0f);
+    define_value(mock, "sim/cockpit2/switches/beacon_on", 0.0f);
+
     io.ctx = mock;
     io.sim_time = mock_sim_time;
     io.is_paused = mock_is_paused;
     io.aircraft_info = mock_aircraft_info;
     io.versions = mock_versions;
+    io.find = mock_find;
+    io.get_i = mock_get_i;
+    io.get_f = mock_get_f;
+    io.set_f = mock_set_f;
+    io.get_vf = mock_get_vf;
+    io.get_vi = mock_get_vi;
+    io.set_vf = mock_set_vf;
     return io;
 }

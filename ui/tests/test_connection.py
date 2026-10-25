@@ -1,22 +1,7 @@
-import os
-import socket
-import subprocess
-import time
-from pathlib import Path
-
-import pytest
-
-from conftest import FakePluginThread, wait_until
+from conftest import (FakePluginThread, free_port, requires_devhost,
+                      wait_until)
 from smartload_ui import connection as connection_mod
 from smartload_ui.connection import ConnectionState, PluginConnection
-
-REPO_DIR = Path(__file__).resolve().parents[2]
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 def collect(conn):
@@ -89,34 +74,19 @@ def test_main_window_shows_aircraft(qapp, fake_plugin, tmp_settings):
 
     window = MainWindow(Settings(port=fake_plugin.port))
     window.start()
-    assert wait_until(
-        lambda: window.aircraft_labels["icao"].text() == "A319")
-    assert wait_until(lambda: window.state_label.text() == "IDLE")
+    assert wait_until(lambda: "A319" in window.aircraft_label.text())
+    assert wait_until(lambda: "Ready" in window.view.state_label.text())
     assert "Connected to smartLoad fake" in window.status_text.text()
     window.close()
     assert (tmp_settings / "smartLoad" / "settings.json").exists()
 
 
-def find_devhost():
-    candidates = [os.environ.get("SMARTLOAD_DEVHOST"),
-                  REPO_DIR / "plugin" / "build" / "smartload_devhost"]
-    for candidate in candidates:
-        if candidate and Path(candidate).is_file():
-            return Path(candidate)
-    return None
-
-
-@pytest.mark.skipif(find_devhost() is None,
-                    reason="smartload_devhost not built")
-def test_against_c_devhost(qapp):
-    port = free_port()
-    proc = subprocess.Popen([str(find_devhost()), "--port", str(port)],
-                            stderr=subprocess.DEVNULL)
+@requires_devhost
+def test_against_c_devhost(qapp, devhost):
     conn = PluginConnection()
     messages = collect(conn)
     try:
-        time.sleep(0.2)
-        conn.connect_to("127.0.0.1", port)
+        conn.connect_to("127.0.0.1", devhost.port)
         assert wait_until(lambda: conn.state is ConnectionState.CONNECTED,
                           connection_mod.RECONNECT_MS / 1000 + 3)
         assert conn.welcome["plugin"] == "smartLoad"
@@ -124,15 +94,12 @@ def test_against_c_devhost(qapp):
         assert wait_until(lambda: any(
             m["type"] == "aircraft" and m["payload"]["icao"] == "A319"
             for m in messages))
-        msg_id = conn.send("start")
-        assert wait_until(lambda: any(
-            m.get("id") == msg_id
-            and m["payload"].get("code") == "not_implemented"
-            for m in messages))
+        replies = []
+        conn.send("probe", on_reply=replies.append)
+        assert wait_until(lambda: bool(replies))
+        assert replies[0]["payload"]["code"] == "not_implemented"
         states_before = sum(m["type"] == "state" for m in messages)
         wait_until(lambda: False, 1.2)
         assert sum(m["type"] == "state" for m in messages) > states_before
     finally:
         conn.disconnect_from()
-        proc.terminate()
-        proc.wait(5)

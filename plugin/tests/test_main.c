@@ -23,7 +23,10 @@ int main(void)
         sl_test_fn fn;
     } tests[] = {
         {"config", test_config},
+        {"engine", test_engine},
         {"protocol", test_protocol},
+        {"turn", test_turn},
+        {"app", test_app},
     };
     size_t i;
 

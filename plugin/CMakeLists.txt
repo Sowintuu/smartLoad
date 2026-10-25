@@ -44,16 +44,24 @@ target_include_directories(cjson PUBLIC third_party/cjson)
 # ---- core (no XPLM, unit-testable) ----------------------------------------
 
 add_library(smartload_core STATIC
+    src/adapter_generic.c
     src/app.c
     src/config.c
+    src/engine.c
+    src/load.c
     src/log.c
     src/net.c
+    src/rng.c
     src/sim_io_mock.c
+    src/turn.c
 )
 target_include_directories(smartload_core PUBLIC src)
 target_compile_definitions(smartload_core PUBLIC SL_VERSION="${PROJECT_VERSION}")
 target_compile_options(smartload_core PRIVATE ${SL_WARNINGS})
 target_link_libraries(smartload_core PUBLIC cjson)
+if(NOT APPLE)
+    target_link_libraries(smartload_core PUBLIC m)
+endif()
 
 # ---- plugin ----------------------------------------------------------------
 
@@ -128,8 +136,12 @@ if(SMARTLOAD_BUILD_TESTS)
     enable_testing()
     add_executable(smartload_tests
         tests/test_main.c
+        tests/test_app.c
+        tests/test_client.c
         tests/test_config.c
+        tests/test_engine.c
         tests/test_protocol.c
+        tests/test_turn.c
     )
     target_compile_options(smartload_tests PRIVATE ${SL_WARNINGS})
     target_link_libraries(smartload_tests PRIVATE smartload_core)

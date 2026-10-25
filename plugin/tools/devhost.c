@@ -7,17 +7,24 @@
  * simulator, so the UI can be tested against the real C code.
  *
  *   smartload_devhost [--port N] [--lan] [--debug]
+ *
+ * Commands on stdin change the simulated aircraft (type "help").
  */
 #include "app.h"
 #include "config.h"
 #include "log.h"
 #include "sim_io_mock.h"
 
+#include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
+
+#define ENGINES "sim/flightmodel/engine/ENGN_running"
 
 static volatile sig_atomic_t g_stop;
 
@@ -38,6 +45,123 @@ static double now_s(void)
 
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+static void print_help(void)
+{
+    fputs("commands:\n"
+          "  engines 0|1   all engines off / running\n"
+          "  gs <kt>       ground speed\n"
+          "  ground 0|1    in the air / on the ground\n"
+          "  brake 0|1     parking brake\n"
+          "  beacon 0|1    beacon light\n"
+          "  pause 0|1     simulator pause\n"
+          "  fuel <kg>     set the fuel of every tank (fuel burn)\n"
+          "  arrive        on ground, stopped, brake set, engines and\n"
+          "                beacon off\n"
+          "  depart        engines running, beacon on, brake released\n"
+          "  status        show the simulated values\n",
+          stderr);
+}
+
+static void set_engines(sl_sim_mock *mock, float value)
+{
+    sl_sim_mock_set(mock, ENGINES, 0, value);
+    sl_sim_mock_set(mock, ENGINES, 1, value);
+}
+
+static void print_status(const sl_sim_mock *m)
+{
+    fprintf(stderr,
+            "ground %.0f, gs %.1f kt, engines %.0f, brake %.1f, beacon %.0f,"
+            " paused %d, fuel %.0f/%.0f/%.0f kg, payload %.0f kg\n",
+            sl_sim_mock_get(m, "sim/flightmodel/failures/onground_any", 0),
+            sl_sim_mock_get(m, "sim/flightmodel/position/groundspeed", 0)
+                / 0.514444,
+            sl_sim_mock_get(m, ENGINES, 0),
+            sl_sim_mock_get(m, "sim/cockpit2/controls/parking_brake_ratio",
+                            0),
+            sl_sim_mock_get(m, "sim/cockpit2/switches/beacon_on", 0),
+            m->paused,
+            sl_sim_mock_get(m, "sim/flightmodel/weight/m_fuel", 0),
+            sl_sim_mock_get(m, "sim/flightmodel/weight/m_fuel", 1),
+            sl_sim_mock_get(m, "sim/flightmodel/weight/m_fuel", 2),
+            sl_sim_mock_get(m, "sim/flightmodel/weight/m_fixed", 0));
+}
+
+static void run_command(sl_sim_mock *mock, char *line)
+{
+    char cmd[32];
+    double value = 0.0;
+    int n = sscanf(line, "%31s %lf", cmd, &value);
+
+    if (n < 1) {
+        return;
+    }
+    if (strcmp(cmd, "engines") == 0 && n == 2) {
+        set_engines(mock, (float)value);
+    } else if (strcmp(cmd, "gs") == 0 && n == 2) {
+        sl_sim_mock_set(mock, "sim/flightmodel/position/groundspeed", 0,
+                        (float)(value * 0.514444));
+    } else if (strcmp(cmd, "ground") == 0 && n == 2) {
+        sl_sim_mock_set(mock, "sim/flightmodel/failures/onground_any", 0,
+                        (float)value);
+    } else if (strcmp(cmd, "brake") == 0 && n == 2) {
+        sl_sim_mock_set(mock, "sim/cockpit2/controls/parking_brake_ratio", 0,
+                        (float)value);
+    } else if (strcmp(cmd, "beacon") == 0 && n == 2) {
+        sl_sim_mock_set(mock, "sim/cockpit2/switches/beacon_on", 0,
+                        (float)value);
+    } else if (strcmp(cmd, "pause") == 0 && n == 2) {
+        mock->paused = value != 0.0;
+    } else if (strcmp(cmd, "fuel") == 0 && n == 2) {
+        int i;
+        for (i = 0; i < 3; i++) {
+            sl_sim_mock_set(mock, "sim/flightmodel/weight/m_fuel", i,
+                            (float)value);
+        }
+    } else if (strcmp(cmd, "arrive") == 0) {
+        sl_sim_mock_set(mock, "sim/flightmodel/failures/onground_any", 0, 1);
+        sl_sim_mock_set(mock, "sim/flightmodel/position/groundspeed", 0, 0);
+        sl_sim_mock_set(mock, "sim/cockpit2/controls/parking_brake_ratio", 0,
+                        1);
+        sl_sim_mock_set(mock, "sim/cockpit2/switches/beacon_on", 0, 0);
+        set_engines(mock, 0);
+    } else if (strcmp(cmd, "depart") == 0) {
+        sl_sim_mock_set(mock, "sim/cockpit2/controls/parking_brake_ratio", 0,
+                        0);
+        sl_sim_mock_set(mock, "sim/cockpit2/switches/beacon_on", 0, 1);
+        set_engines(mock, 1);
+    } else if (strcmp(cmd, "status") == 0) {
+        /* printed below */
+    } else {
+        print_help();
+        return;
+    }
+    print_status(mock);
+}
+
+/* Reads complete lines from non-blocking stdin. */
+static void poll_stdin(sl_sim_mock *mock)
+{
+    static char buf[256];
+    static size_t len;
+    ssize_t n;
+
+    while ((n = read(STDIN_FILENO, buf + len, sizeof(buf) - 1 - len)) > 0) {
+        char *nl;
+        len += (size_t)n;
+        buf[len] = '\0';
+        while ((nl = strchr(buf, '\n')) != NULL) {
+            *nl = '\0';
+            run_command(mock, buf);
+            len -= (size_t)(nl + 1 - buf);
+            memmove(buf, nl + 1, len + 1);
+        }
+        if (len == sizeof(buf) - 1) {
+            len = 0; /* overlong line */
+        }
+    }
 }
 
 int main(int argc, char **argv)
@@ -69,13 +193,14 @@ int main(int argc, char **argv)
     snprintf(mock.aircraft.description, sizeof(mock.aircraft.description),
              "Dev host aircraft");
 
-    app = sl_app_create(&cfg, &sim);
+    app = sl_app_create(&cfg, &sim, NULL);
     if (app == NULL) {
         return 1;
     }
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
-    SL_INFO("dev host running, press Ctrl+C to stop");
+    SL_INFO("dev host running, press Ctrl+C to stop, type help for commands");
+    fcntl(STDIN_FILENO, F_SETFL, fcntl(STDIN_FILENO, F_GETFL, 0) | O_NONBLOCK);
 
     last = now_s();
     while (!g_stop) {
@@ -83,6 +208,7 @@ int main(int argc, char **argv)
         double t;
 
         nanosleep(&delay, NULL);
+        poll_stdin(&mock);
         t = now_s();
         mock.time += t - last;
         sl_app_tick(app, t - last);

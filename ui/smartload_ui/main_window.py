@@ -4,14 +4,16 @@ import logging
 import time
 
 from PySide6.QtCore import QByteArray, Qt
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-    QLineEdit, QMainWindow, QPlainTextEdit, QSpinBox, QVBoxLayout, QWidget,
+    QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+    QMainWindow, QPlainTextEdit, QSpinBox, QVBoxLayout, QWidget,
 )
 
+from smartload_ui import display
 from smartload_ui import settings as settings_mod
 from smartload_ui.connection import ConnectionState, PluginConnection
+from smartload_ui.views.simple import SimpleView
 
 log = logging.getLogger(__name__)
 
@@ -23,6 +25,8 @@ STATUS_COLORS = {
     ConnectionState.CONNECTING: "#d39e00",
     ConnectionState.DISCONNECTED: "#c0392b",
 }
+
+LOG_COLORS = {"warning": "#d35400", "error": "#c0392b"}
 
 
 class ConnectionDialog(QDialog):
@@ -49,6 +53,7 @@ class MainWindow(QMainWindow):
     def __init__(self, settings, parent=None):
         super().__init__(parent)
         self.settings = settings
+        self.aircraft = {}
         self.connection = PluginConnection(self)
         self.connection.state_changed.connect(self._on_state_changed)
         self.connection.message_received.connect(self._on_message)
@@ -56,8 +61,8 @@ class MainWindow(QMainWindow):
             lambda text: self.add_log(text, "warning"))
 
         self.setWindowTitle("smartLoad")
-        self._build_menu()
         self._build_ui()
+        self._build_menu()
         if settings.window_geometry:
             self.restoreGeometry(
                 QByteArray.fromBase64(settings.window_geometry.encode()))
@@ -78,6 +83,17 @@ class MainWindow(QMainWindow):
         file_menu.addAction(quit_action)
 
         view_menu = self.menuBar().addMenu("&View")
+        units_menu = view_menu.addMenu("&Units")
+        group = QActionGroup(self)
+        self.unit_actions = {}
+        for units in display.UNITS:
+            action = QAction(units, self, checkable=True)
+            action.setChecked(units == self.settings.units)
+            action.triggered.connect(
+                lambda checked, u=units: self._set_units(u))
+            group.addAction(action)
+            units_menu.addAction(action)
+            self.unit_actions[units] = action
         self.on_top_action = QAction("Always on &top", self)
         self.on_top_action.setCheckable(True)
         self.on_top_action.setChecked(self.settings.always_on_top)
@@ -96,33 +112,24 @@ class MainWindow(QMainWindow):
         status_row.addWidget(self.status_text, 1)
         layout.addLayout(status_row)
 
-        aircraft_box = QGroupBox("Aircraft")
-        form = QFormLayout(aircraft_box)
-        self.aircraft_labels = {}
-        for key, title in (("description", "Aircraft"), ("icao", "ICAO"),
-                           ("author", "Author"), ("adapter", "Adapter"),
-                           ("profile", "Profile")):
-            label = QLabel("-")
-            label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-            form.addRow(title, label)
-            self.aircraft_labels[key] = label
-        layout.addWidget(aircraft_box)
+        self.aircraft_label = QLabel("-")
+        self.aircraft_label.setWordWrap(True)
+        layout.addWidget(self.aircraft_label)
 
-        state_box = QGroupBox("Status")
-        form = QFormLayout(state_box)
-        self.state_label = QLabel("-")
-        self.paused_label = QLabel("-")
-        form.addRow("State", self.state_label)
-        form.addRow("Simulator", self.paused_label)
-        layout.addWidget(state_box)
+        if self.settings.units not in display.UNITS:
+            self.settings.units = "kg"
+        self.view = SimpleView(self.connection, self.settings)
+        self.view.log_message.connect(self.add_log)
+        layout.addWidget(self.view)
 
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
         self.log_view.setMaximumBlockCount(LOG_MAX_LINES)
+        self.log_view.setMinimumHeight(80)
         layout.addWidget(self.log_view, 1)
 
         self.setCentralWidget(central)
-        self.resize(420, 480)
+        self.resize(440, 640)
 
     # ---- actions ----------------------------------------------------------
 
@@ -135,6 +142,8 @@ class MainWindow(QMainWindow):
         stamp = time.strftime("%H:%M:%S")
         prefix = "" if level == "info" else f"{level.upper()}: "
         self.log_view.appendPlainText(f"{stamp}  {prefix}{text}")
+        if level in LOG_COLORS:
+            self.statusBar().showMessage(text, 8000)
 
     def _edit_connection(self):
         dialog = ConnectionDialog(self.settings.host, self.settings.port, self)
@@ -144,6 +153,10 @@ class MainWindow(QMainWindow):
         self.settings.port = dialog.port_spin.value()
         settings_mod.save(self.settings)
         self.start()
+
+    def _set_units(self, units):
+        self.view.set_units(units)
+        settings_mod.save(self.settings)
 
     def _apply_always_on_top(self, enabled):
         self.settings.always_on_top = bool(enabled)
@@ -169,15 +182,11 @@ class MainWindow(QMainWindow):
         else:
             text = "Not connected"
         if state is not ConnectionState.CONNECTED:
-            self._clear_plugin_info()
+            self.aircraft = {}
+            self.aircraft_label.setText("-")
+            self.view.update_state({})
         self.status_text.setText(text)
         self.status_dot.setStyleSheet(f"color: {STATUS_COLORS[state]};")
-
-    def _clear_plugin_info(self):
-        for label in self.aircraft_labels.values():
-            label.setText("-")
-        self.state_label.setText("-")
-        self.paused_label.setText("-")
 
     def _on_message(self, message):
         msg_type = message["type"]
@@ -185,23 +194,35 @@ class MainWindow(QMainWindow):
         if msg_type == "aircraft":
             self._show_aircraft(payload)
         elif msg_type == "state":
-            self.state_label.setText(str(payload.get("state", "-")))
-            paused = payload.get("sim_paused")
-            self.paused_label.setText(
-                "-" if paused is None else ("paused" if paused else "running"))
+            self.view.update_state(payload)
         elif msg_type == "event":
             self.add_log(payload.get("message", ""),
                          payload.get("level", "info"))
-        elif msg_type == "error":
+        elif msg_type == "error" and "id" not in message:
+            # Errors to requests are reported by whoever sent them.
             self.add_log(f"Plugin error: {payload.get('message', '')} "
                          f"({payload.get('code', '')})", "error")
 
     def _show_aircraft(self, payload):
-        for key, label in self.aircraft_labels.items():
-            value = payload.get(key)
-            label.setText(str(value) if value not in (None, "") else "-")
-        self.add_log(f"Aircraft: {payload.get('description') or '?'} "
-                     f"({payload.get('icao') or '?'})")
+        self.aircraft = payload
+        name = payload.get("description") or "Unknown aircraft"
+        icao = payload.get("icao") or "?"
+        adapter = payload.get("adapter", "none")
+        self.aircraft_label.setText(f"<b>{name}</b> ({icao}) · "
+                                    f"{adapter} adapter")
+        units = self.settings.units
+        tanks = ", ".join(
+            f"{t.get('name')} "
+            f"{display.format_mass(t.get('capacity_kg', 0), units)}"
+            for t in payload.get("tanks", []))
+        self.aircraft_label.setToolTip(
+            f"Author: {payload.get('author') or '-'}\n"
+            f"File: {payload.get('acf_file') or '-'}\n"
+            f"Tanks: {tanks or '-'}")
+        self.add_log(f"Aircraft: {name} ({icao})")
+        if not payload.get("supported", True):
+            self.add_log("This aircraft cannot be loaded (see smartLoad.log)",
+                         "warning")
 
     # ---- window -----------------------------------------------------------
 

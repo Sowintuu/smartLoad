@@ -91,8 +91,55 @@ static void test_load_creates_file(void)
     rmdir(dir);
 }
 
+static void test_loading_options(void)
+{
+    sl_config cfg;
+    sl_config other;
+    cJSON *json;
+
+    sl_config_defaults(&cfg);
+    CHECK(cfg.turn.engine.parallel == 0);
+    CHECK(cfg.empty_payload_on_load == 1);
+    CHECK(sl_config_parse(&cfg,
+                          "{\"continue_when_paused\": true, \"loading\": {"
+                          "\"sequence\": \"parallel\","
+                          " \"fuel_with_pax\": false,"
+                          " \"boarding_delay_min\": 5,"
+                          " \"fuel_rate_kg_min\": 1200,"
+                          " \"empty_payload_on_load\": false,"
+                          " \"default_pax_weight_kg\": 90,"
+                          " \"bags_per_pax\": 0.8}}") == 0);
+    CHECK(cfg.turn.continue_when_paused == 1);
+    CHECK(cfg.turn.engine.parallel == 1);
+    CHECK(cfg.turn.engine.fuel_with_pax == 0);
+    CHECK(cfg.turn.engine.boarding_delay_s == 300.0);
+    CHECK(cfg.turn.engine.fuel_rate_kg_min == 1200.0);
+    CHECK(cfg.empty_payload_on_load == 0);
+    CHECK(cfg.default_pax_weight_kg == 90.0);
+    CHECK(cfg.bags_per_pax == 0.8);
+
+    /* The options JSON reads back into the same values. */
+    json = sl_config_options_json(&cfg);
+    sl_config_defaults(&other);
+    CHECK(sl_config_apply(&other, json) == 0);
+    CHECK(other.turn.engine.parallel == 1);
+    CHECK(other.turn.engine.boarding_delay_s == 300.0);
+    CHECK(other.bags_per_pax == 0.8);
+    cJSON_Delete(json);
+
+    /* Invalid values are counted and ignored. */
+    CHECK(sl_config_parse(&cfg, "{\"loading\": {\"sequence\": \"x\","
+                                " \"fuel_rate_kg_min\": 1}}") == 0);
+    CHECK(cfg.turn.engine.fuel_rate_kg_min == 1200.0);
+    json = cJSON_Parse("{\"loading\": {\"fuel_rate_kg_min\": 1}}");
+    CHECK(sl_config_apply(&cfg, json) == 1);
+    cJSON_Delete(json);
+    CHECK(sl_config_apply(&cfg, NULL) == -1);
+}
+
 void test_config(void)
 {
+    test_loading_options();
     test_defaults();
     test_parse();
     test_parse_invalid_values();

@@ -5,10 +5,9 @@
  */
 #include "config.h"
 
-#include "cJSON.h"
-
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define SL_CONFIG_MAX_SIZE (256 * 1024)
 
@@ -29,64 +28,166 @@ static const char *level_to_string(sl_log_level level)
 
 void sl_config_defaults(sl_config *cfg)
 {
+    memset(cfg, 0, sizeof(*cfg));
     cfg->port = SL_DEFAULT_PORT;
     cfg->allow_lan = 0;
     cfg->state_push_hz = 2.0;
     cfg->log_level = SL_LOG_INFO;
+    sl_turn_default_options(&cfg->turn);
+    cfg->empty_payload_on_load = 1;
+    cfg->default_pax_weight_kg = 84.0;
+    cfg->default_bag_weight_kg = 15.0;
+    cfg->bags_per_pax = 1.0;
 }
 
-int sl_config_parse(sl_config *cfg, const char *json_text)
-{
-    cJSON *root = cJSON_Parse(json_text);
-    const cJSON *item;
+/* ---- field helpers ------------------------------------------------------ */
 
-    if (!cJSON_IsObject(root)) {
-        cJSON_Delete(root);
+/* Reads a number in [lo, hi] into *out (scaled). Returns 1 if invalid. */
+static int get_number(const cJSON *obj, const char *key, double lo,
+                      double hi, double scale, double *out)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(obj, key);
+
+    if (item == NULL) {
+        return 0;
+    }
+    if (!cJSON_IsNumber(item) || item->valuedouble < lo
+        || item->valuedouble > hi) {
+        SL_WARN("config: invalid '%s', must be %g..%g", key, lo, hi);
+        return 1;
+    }
+    *out = item->valuedouble * scale;
+    return 0;
+}
+
+static int get_bool(const cJSON *obj, const char *key, int *out)
+{
+    const cJSON *item = cJSON_GetObjectItemCaseSensitive(obj, key);
+
+    if (item == NULL) {
+        return 0;
+    }
+    if (!cJSON_IsBool(item)) {
+        SL_WARN("config: invalid '%s', must be true/false", key);
+        return 1;
+    }
+    *out = cJSON_IsTrue(item);
+    return 0;
+}
+
+static int apply_loading(sl_config *cfg, const cJSON *obj)
+{
+    sl_engine_options *eng = &cfg->turn.engine;
+    const cJSON *seq = cJSON_GetObjectItemCaseSensitive(obj, "sequence");
+    int bad = 0;
+
+    if (seq != NULL) {
+        if (cJSON_IsString(seq) && strcmp(seq->valuestring, "realistic") == 0) {
+            eng->parallel = 0;
+        } else if (cJSON_IsString(seq)
+                   && strcmp(seq->valuestring, "parallel") == 0) {
+            eng->parallel = 1;
+        } else {
+            SL_WARN("config: invalid 'sequence', must be realistic/parallel");
+            bad++;
+        }
+    }
+    bad += get_bool(obj, "fuel_with_pax", &eng->fuel_with_pax);
+    bad += get_bool(obj, "pause_fuel_engines_running",
+                    &eng->block_fuel_engines);
+    bad += get_number(obj, "boarding_delay_min", 0.0, 120.0, 60.0,
+                      &eng->boarding_delay_s);
+    bad += get_number(obj, "fuel_rate_kg_min", 50.0, 5000.0, 1.0,
+                      &eng->fuel_rate_kg_min);
+    bad += get_bool(obj, "empty_payload_on_load",
+                    &cfg->empty_payload_on_load);
+    bad += get_number(obj, "default_pax_weight_kg", 30.0, 200.0, 1.0,
+                      &cfg->default_pax_weight_kg);
+    bad += get_number(obj, "default_bag_weight_kg", 0.0, 100.0, 1.0,
+                      &cfg->default_bag_weight_kg);
+    bad += get_number(obj, "bags_per_pax", 0.0, 5.0, 1.0,
+                      &cfg->bags_per_pax);
+    return bad;
+}
+
+int sl_config_apply(sl_config *cfg, const cJSON *json)
+{
+    const cJSON *item;
+    double value;
+    int bad = 0;
+
+    if (!cJSON_IsObject(json)) {
         return -1;
     }
 
-    item = cJSON_GetObjectItemCaseSensitive(root, "port");
-    if (item != NULL) {
-        if (cJSON_IsNumber(item) && item->valuedouble >= 1
-            && item->valuedouble <= 65535) {
-            cfg->port = (uint16_t)item->valuedouble;
-        } else {
-            SL_WARN("config: invalid 'port', using %u", (unsigned)cfg->port);
-        }
-    }
-
-    item = cJSON_GetObjectItemCaseSensitive(root, "allow_lan");
-    if (item != NULL) {
-        if (cJSON_IsBool(item)) {
-            cfg->allow_lan = cJSON_IsTrue(item);
-        } else {
-            SL_WARN("config: invalid 'allow_lan', must be true/false");
-        }
-    }
-
-    item = cJSON_GetObjectItemCaseSensitive(root, "state_push_hz");
-    if (item != NULL) {
-        if (cJSON_IsNumber(item) && item->valuedouble >= 0.1
-            && item->valuedouble <= 20.0) {
-            cfg->state_push_hz = item->valuedouble;
-        } else {
-            SL_WARN("config: invalid 'state_push_hz', must be 0.1..20");
-        }
-    }
-
-    item = cJSON_GetObjectItemCaseSensitive(root, "log_level");
+    value = cfg->port;
+    bad += get_number(json, "port", 1.0, 65535.0, 1.0, &value);
+    cfg->port = (uint16_t)value;
+    bad += get_bool(json, "allow_lan", &cfg->allow_lan);
+    bad += get_number(json, "state_push_hz", 0.1, 20.0, 1.0,
+                      &cfg->state_push_hz);
+    item = cJSON_GetObjectItemCaseSensitive(json, "log_level");
     if (item != NULL) {
         if (cJSON_IsString(item)) {
             cfg->log_level =
                 sl_log_level_from_string(item->valuestring, cfg->log_level);
         } else {
             SL_WARN("config: invalid 'log_level'");
+            bad++;
         }
     }
+    bad += get_bool(json, "continue_when_paused",
+                    &cfg->turn.continue_when_paused);
+
+    item = cJSON_GetObjectItemCaseSensitive(json, "loading");
+    if (item != NULL) {
+        if (cJSON_IsObject(item)) {
+            bad += apply_loading(cfg, item);
+        } else {
+            SL_WARN("config: 'loading' must be an object");
+            bad++;
+        }
+    }
+    return bad;
+}
+
+int sl_config_parse(sl_config *cfg, const char *json_text)
+{
+    cJSON *root = cJSON_Parse(json_text);
+    int rc = sl_config_apply(cfg, root);
 
     cJSON_Delete(root);
-    return 0;
+    return rc < 0 ? -1 : 0;
 }
+
+cJSON *sl_config_options_json(const sl_config *cfg)
+{
+    const sl_engine_options *eng = &cfg->turn.engine;
+    cJSON *root = cJSON_CreateObject();
+    cJSON *loading = cJSON_AddObjectToObject(root, "loading");
+
+    cJSON_AddBoolToObject(root, "continue_when_paused",
+                          cfg->turn.continue_when_paused);
+    cJSON_AddStringToObject(loading, "sequence",
+                            eng->parallel ? "parallel" : "realistic");
+    cJSON_AddBoolToObject(loading, "fuel_with_pax", eng->fuel_with_pax);
+    cJSON_AddBoolToObject(loading, "pause_fuel_engines_running",
+                          eng->block_fuel_engines);
+    cJSON_AddNumberToObject(loading, "boarding_delay_min",
+                            eng->boarding_delay_s / 60.0);
+    cJSON_AddNumberToObject(loading, "fuel_rate_kg_min",
+                            eng->fuel_rate_kg_min);
+    cJSON_AddBoolToObject(loading, "empty_payload_on_load",
+                          cfg->empty_payload_on_load);
+    cJSON_AddNumberToObject(loading, "default_pax_weight_kg",
+                            cfg->default_pax_weight_kg);
+    cJSON_AddNumberToObject(loading, "default_bag_weight_kg",
+                            cfg->default_bag_weight_kg);
+    cJSON_AddNumberToObject(loading, "bags_per_pax", cfg->bags_per_pax);
+    return root;
+}
+
+/* ---- files -------------------------------------------------------------- */
 
 static char *read_file(const char *path)
 {
@@ -142,7 +243,7 @@ int sl_config_load(sl_config *cfg, const char *path)
 
 int sl_config_save(const sl_config *cfg, const char *path)
 {
-    cJSON *root = cJSON_CreateObject();
+    cJSON *root = sl_config_options_json(cfg);
     char *text;
     FILE *f;
     int rc = -1;
