@@ -17,13 +17,17 @@ protocol, milestones and open points).
   native chocks/GPU, arrival/departure rules); ToLiss A319/A346 interface
   verified (SPEC 9.2, dumps in `docs/toliss/`).
 - M4 done (ToLiss adapter, profiles, dataref probe, profile export), verified
-  in the sim. Next: M5, M6 (Windows/macOS, CI, release). Not yet tested in the sim:
+  in the sim. M5 (doors, distribution modes, external changes, payload
+  stations, CG, Expert view) implemented and verified on the ToLiss A319.
+  Next: M5b (Expert extras), M6 (Windows/macOS, CI, release). Not yet tested in the sim:
   UI window against X-Plane (part 2), SimBrief, pause, engine start.
 
 ## Working with the simulator
 
-- X-Plane 12: `~/.local/share/Steam/steamapps/common/X-Plane 12`; start via
-  `steam steam://rungameid/2014780`.
+- X-Plane 12: `~/.local/share/Steam/steamapps/common/X-Plane 12`.
+- Helpers in `scripts/sim/`: `xprestart.sh [ACF]` (quit, wait for port
+  8086, start via Steam, load a flight at EDDH 06), `xp.py` (datarefs,
+  commands, `flight`), `sl.py` (send plugin requests, print state lines).
 - X-Plane Web API on `localhost:8086/api/v3`: read/write datarefs, run
   commands, `POST /flight` starts a flight (e.g. A330 at EDDH ramp "06",
   engines off). The plugin protocol is on port 52525 (only answers while a
@@ -41,7 +45,7 @@ protocol, milestones and open points).
 | `plugin/tests/` | C unit tests (own mini framework, `CHECK`), run via `ctest` |
 | `plugin/tools/devhost.c` | Runs the plugin core with a mock simulator; stdin commands (`depart`, `arrive`, `gs 5`, `extpwr 0`, `cmd start`, `help`) |
 | `plugin/third_party/cjson/` | vendored cJSON 1.7.18 (MIT) |
-| `ui/smartload_ui/` | PySide6 app: `connection.py` (protocol client), `views/load.py`, `views/details.py`, `views/options.py`, `simbrief.py`, `loadsheet_text.py` |
+| `ui/smartload_ui/` | PySide6 app: `connection.py` (protocol client), `views/load.py`, `views/details.py`, `views/expert.py`, `views/options.py`, `simbrief.py`, `loadsheet_text.py` |
 | `ui/tests/` | pytest; end-to-end tests start `plugin/build/smartload_devhost` |
 | `scripts/install_linux.sh` | build, test and install into X-Plane |
 
@@ -49,7 +53,7 @@ Core modules (plugin/src): `app` (server, protocol dispatch, aircraft
 setup), `turn` (state machine), `engine` (loading simulation), `ground`
 (chocks/GPU/auto-deboard), `load` (layout, load, loadsheet, weights,
 limits), `adapter_generic`, `adapter_toliss`, `profile` (aircraft
-profiles, `profiles/*.json`), `config` (`smartLoad.json`), `net`, `log`,
+profiles, `profiles/*.json`), `doors` (door control), `probe`, `config` (`smartLoad.json`), `net`, `log`,
 `rng`, `sim_io` (+ `_mock`, `_xplm`).
 
 ## Commands

@@ -1347,7 +1347,7 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | M2 | SimBrief import, Standard view, final loadsheet, limits. | done |
 | M3 | Ground services (chocks/GPU, auto-deboard), commands, published datarefs. | done |
 | M4 | ToLiss adapter + A319/A346 profiles, profiles in general, dataref probe, profile export. | done (sim-verified 2026-10-25) |
-| M5 | Expert view (zones, holds, doors), doors control, distribution modes, payload stations, CG, external change detection. | in progress |
+| M5 | Expert view (zones, holds, doors), doors control, distribution modes, payload stations, CG, external change detection. | done (sim-verified on the ToLiss A319, 2026-10-25) |
 | M5b | Expert extras: bulk/ULD rates, per-door rates in the UI, fuel density/litres, single operations, no-shows, seed, adapter override, raw phase inputs. | |
 | T1 | **Test session with X-Plane** (Linux), fix datarefs and tuning. | done 2026-10-25 (TESTPLAN results) |
 | M6 | Windows and macOS builds, CI, packaging, README/user guide, first public release (GPL). | |

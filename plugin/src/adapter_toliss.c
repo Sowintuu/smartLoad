@@ -308,6 +308,10 @@ static int toliss_external_change(sl_adapter *ad, const sl_layout *layout,
     toliss_refs *r = ad->priv;
     double fixed = 0.0;
     double fuel[SL_MAX_TANKS] = {0};
+    sl_load sim_load;
+    int pax_changed;
+    int fwd_changed;
+    int aft_changed;
     int changed;
     int i;
 
@@ -315,27 +319,51 @@ static int toliss_external_change(sl_adapter *ad, const sl_layout *layout,
     (void)bag_weight_kg;
     r->generic->read_load(r->generic, layout, fuel, &fixed);
     /* The loading values only change by an apply or by someone else. */
-    changed =
-        fabs(sim->get_f(sim->ctx, r->no_pax) - r->shown_pax) > 0.5
-        || fabs(sim->get_f(sim->ctx, r->fwd_cargo) - r->shown_fwd_kg)
-               > EXTERNAL_KG
-        || fabs(sim->get_f(sim->ctx, r->aft_cargo) - r->shown_aft_kg)
-               > EXTERNAL_KG;
+    pax_changed = fabs(sim->get_f(sim->ctx, r->no_pax) - r->shown_pax) > 0.5;
+    fwd_changed = fabs(sim->get_f(sim->ctx, r->fwd_cargo) - r->shown_fwd_kg)
+                  > EXTERNAL_KG;
+    aft_changed = fabs(sim->get_f(sim->ctx, r->aft_cargo) - r->shown_aft_kg)
+                  > EXTERNAL_KG;
+    changed = pax_changed || fwd_changed || aft_changed;
     /* Weights and fuel follow an apply possibly a frame later. */
     if (!changed && r->since_apply >= EXTERNAL_SETTLE_S) {
         changed = fabs(fixed - r->shown_fixed_kg) > EXTERNAL_KG
                   || (fuel_active
                       && fabs(tank_sum(ad, layout) - r->shown_fuel_kg)
                              > EXTERNAL_FUEL_KG);
+        /* weights changed by another tool: take everything */
+        pax_changed = fwd_changed = aft_changed = changed;
     }
     if (!changed) {
         return 0;
     }
+    /* Take over only what changed: ToLiss's hold values mix bags,
+     * freight and smartLoad's pax weight correction, so unchanged holds
+     * keep smartLoad's bags and freight. A changed hold is freight, as
+     * in ToLiss. */
+    memset(&sim_load, 0, sizeof(sim_load));
+    toliss_read_payload(ad, layout, &sim_load);
     *out = *known;
-    memset(out->pax, 0, sizeof(out->pax));
-    memset(out->bags, 0, sizeof(out->bags));
-    memset(out->cargo_kg, 0, sizeof(out->cargo_kg));
-    toliss_read_payload(ad, layout, out);
+    if (pax_changed) {
+        memcpy(out->pax, sim_load.pax, sizeof(out->pax));
+    }
+    if (fwd_changed) {
+        out->bags[0] = 0;
+        out->cargo_kg[0] = sim_load.cargo_kg[0];
+    }
+    if (aft_changed) {
+        for (i = 1; i < layout->n_holds; i++) {
+            out->bags[i] = 0;
+            out->cargo_kg[i] = 0.0;
+        }
+        if (layout->n_holds > 1) {
+            out->cargo_kg[1] = sim_load.cargo_kg[1];
+        } else if (!fwd_changed) {
+            /* one hold: it holds both values */
+            out->bags[0] = 0;
+            out->cargo_kg[0] = sim_load.cargo_kg[0];
+        }
+    }
     for (i = 0; i < layout->n_tanks; i++) {
         out->fuel_kg[i] = fuel[i];
     }

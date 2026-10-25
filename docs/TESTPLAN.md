@@ -59843,3 +59843,6 @@ d| 4.x | ❌→✅ Generic GPU: the A330 resets `sim/cockpit/electrical/gpu_on` 
 | # | Result |
 |---|---|
 | doors | ✅ ToLiss A319: at load all door modes CLOSE (AUTO taken over); 10× loading: L1 + FWD/AFT cargo open, cargo waits until the doors are open, boarding via L1; doors close 1–3 sim min after the work. Door index 1 = R1 (seen by the user). |
+| ext. change | ✅ ToLiss A319, 10× boarding, `NoPax` set to 80 via the Web API (as the ISCS would): `EXTERNAL_CHANGE` "(+3120 kg): loading paused", NoPax stays 80, resume boards the rest. ❌→✅ the take-over also re-read the holds (bags lost); now only the changed values are taken over. |
+| CG | ✅ `cg_mac_pct` follows boarding ("front first" moves it forward: 30.1 → 26.1 %). |
+| deboard | ✅ L1 + cargo doors open, pax wait for the door, L1 closes after the last passenger. Note: holds are unloaded mostly after the passengers (engine sequencing). |

@@ -788,6 +788,7 @@ static void test_doors_and_distribution(void)
 
 static void test_external_changes(void)
 {
+    double bags;
     sl_sim_mock mock;
     sl_sim_io sim;
     sl_config cfg;
@@ -844,10 +845,17 @@ static void test_external_changes(void)
     CHECK(tick_until_boarding(app, &mock));
     sl_app_status(app, &st);
     CHECK(st.pax_on_board > 0 && st.state == SL_STATE_LOADING);
+    msg = get_state(&c, app);
+    bags = num_at(msg, "current.bags");
+    cJSON_Delete(msg);
     sl_sim_mock_set(&mock, "AirbusFBW/NoPax", 0, 50.0f);
     tick(app, &mock, 1.0);
     sl_app_status(app, &st);
     CHECK(st.state == SL_STATE_PAUSED && st.pax_on_board == 50);
+    /* Only the pax changed: the bags loaded so far stay. */
+    msg = get_state(&c, app);
+    CHECK(num_at(msg, "current.bags") == bags);
+    cJSON_Delete(msg);
     tick(app, &mock, 5.0);
     CHECK(sl_sim_mock_get(&mock, "AirbusFBW/NoPax", 0) == 50.0f);
     /* Resume: smartLoad boards the rest from there. */
