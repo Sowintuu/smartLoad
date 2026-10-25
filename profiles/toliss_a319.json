@@ -27,8 +27,8 @@
     { "id": "AFT cargo", "type": "cargo", "index": 1 }
   ],
   "holds": [
-    { "id": "FWD", "name": "Forward hold", "max_kg": 2268, "door": "FWD cargo" },
-    { "id": "AFT", "name": "Aft hold", "max_kg": 4518, "door": "AFT cargo" }
+    { "id": "FWD", "name": "Forward hold", "max_kg": 2268, "door": "FWD cargo", "type": "bulk" },
+    { "id": "AFT", "name": "Aft hold", "max_kg": 4518, "door": "AFT cargo", "type": "bulk" }
   ],
   "fuel": {
     "tanks": [

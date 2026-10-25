@@ -563,15 +563,23 @@ class LoadView(QWidget):
                              lambda msg: self._reply_ok(msg, what))
 
     def _on_start(self):
+        self.start_ops("all")
+
+    def start_ops(self, ops, what="Start"):
+        """Sends the loadsheet (if needed) and starts ops ("all" or a list
+        of "pax", "cargo", "fuel")."""
         plugin_state = self.state.get("state")
         payload = self.loadsheet_payload()
+        if plugin_state in RUNNING and not self._form_dirty:
+            self._command("start", {"ops": ops}, what)
+            return
 
         def after_loadsheet(message):
             if not self._reply_ok(message, "Loadsheet"):
                 return
             self._form_dirty = False
-            if plugin_state in STARTABLE:
-                self._command("start", {"ops": "all"}, "Start")
+            if plugin_state in STARTABLE or plugin_state in RUNNING:
+                self._command("start", {"ops": ops}, what)
             elif plugin_state in STORE_ONLY:
                 self.log_message.emit(
                     "Loadsheet saved; loading can start after arrival",

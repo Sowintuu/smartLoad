@@ -918,6 +918,105 @@ static void test_stations(void)
     rmdir(dir);
 }
 
+/* Pax after 60 s (10x) of a seeded run with pax only, then fuel added. */
+static int seeded_run(int *fuel_running)
+{
+    sl_sim_mock mock;
+    sl_app *app = make_app(&mock);
+    test_client c;
+    cJSON *msg;
+    sl_status st;
+
+    connect_and_greet(&c, app);
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_loadsheet\",\"id\":1,\"payload\":"
+                         "{\"pax\":150,\"block_fuel_kg\":9000,\"seed\":7}}\n")));
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_time_factor\",\"id\":2,"
+                         "\"payload\":{\"factor\":10}}\n")));
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"start\",\"id\":3,"
+                         "\"payload\":{\"ops\":[\"pax\"]}}\n")));
+    tick(app, &mock, 60.0);
+    msg = get_state(&c, app);
+    CHECK(strcmp(payload_str(msg, "state"), "LOADING") == 0);
+    CHECK(num_at(msg, "loadsheet.seed") == 7.0);
+    CHECK(num_at(msg, "current.fuel_kg") == 3000.0); /* no fuelling yet */
+    cJSON_Delete(msg);
+    /* "Start fuelling" while boarding runs */
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"start\",\"id\":4,"
+                         "\"payload\":{\"ops\":[\"fuel\"]}}\n")));
+    tick(app, &mock, 60.0); /* includes the fuel truck's setup */
+    msg = get_state(&c, app);
+    *fuel_running = num_at(msg, "current.fuel_kg") > 3000.0;
+    cJSON_Delete(msg);
+    sl_app_status(app, &st);
+    close(c.fd);
+    sl_app_destroy(app);
+    return st.pax_on_board;
+}
+
+static void test_seed_and_single_ops(void)
+{
+    int fuel_a = 0;
+    int fuel_b = 0;
+    int pax_a = seeded_run(&fuel_a);
+    int pax_b = seeded_run(&fuel_b);
+
+    CHECK(pax_a > 0 && pax_a == pax_b);
+    CHECK(fuel_a && fuel_b);
+}
+
+/* Expert: adapter override and per-flight door rates. */
+static void test_adapter_override_and_door_rates(void)
+{
+    sl_sim_mock mock;
+    sl_sim_io sim = make_toliss(&mock);
+    sl_config cfg;
+    sl_app *app;
+    test_client c;
+    cJSON *msg;
+
+    sl_config_defaults(&cfg);
+    cfg.port = 0;
+    app = sl_app_create(&cfg, &sim, NULL);
+    connect_and_greet(&c, app);
+    CHECK(error_code_is(request(&c, app,
+                                "{\"type\":\"set_loadsheet\",\"id\":1,"
+                                "\"payload\":{\"pax\":10,\"block_fuel_kg\":"
+                                "4500,\"door_rates\":{\"L7\":20}}}\n"),
+                        "bad_value"));
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_loadsheet\",\"id\":2,\"payload\":"
+                         "{\"pax\":10,\"block_fuel_kg\":4500,"
+                         "\"door_rates\":{\"L1\":30}}}\n")));
+    msg = get_state(&c, app);
+    CHECK(num_at(msg, "loadsheet.door_rates.L1") == 30.0);
+    cJSON_Delete(msg);
+
+    CHECK(error_code_is(request(&c, app,
+                                "{\"type\":\"set_adapter\",\"id\":3,"
+                                "\"payload\":{\"adapter\":\"other\"}}\n"),
+                        "bad_value"));
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_adapter\",\"id\":4,"
+                         "\"payload\":{\"adapter\":\"generic\"}}\n")));
+    msg = expect(&c, app, "aircraft");
+    CHECK(msg != NULL && strcmp(payload_str(msg, "adapter"), "generic") == 0);
+    CHECK(msg != NULL
+          && strcmp(payload_str(msg, "adapter_override"), "generic") == 0);
+    cJSON_Delete(msg);
+    /* A new aircraft forgets the override. */
+    sl_app_aircraft_loaded(app);
+    tick(app, &mock, SL_APP_SETTLE_S + 0.5);
+    msg = expect(&c, app, "aircraft");
+    CHECK(msg != NULL && strcmp(payload_str(msg, "adapter"), "toliss") == 0);
+    cJSON_Delete(msg);
+    close(c.fd);
+    sl_app_destroy(app);
+}
+
 /* The exported skeleton is a valid profile that matches the aircraft. */
 static void test_export(void)
 {
@@ -956,6 +1055,8 @@ static void test_export(void)
 void test_app(void)
 {
     test_export();
+    test_adapter_override_and_door_rates();
+    test_seed_and_single_ops();
     test_stations();
     test_external_changes();
     test_doors_and_distribution();

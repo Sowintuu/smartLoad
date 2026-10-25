@@ -427,6 +427,33 @@ static void test_doors(void)
     CHECK(same_load(&e));
 }
 
+/* Holds with their own loaders (bulk/ULD) work in parallel. */
+static void test_hold_rates(void)
+{
+    sl_engine_options opt;
+    sl_engine e;
+    sl_loadsheet sheet;
+    double shared;
+
+    sl_engine_default_options(&opt);
+    opt.parallel = 1;
+    init_engine(&e, &opt, 3);
+    e.layout.n_holds = 2;
+    e.layout.holds[0].max_kg = 1000.0;
+    e.layout.holds[1].max_kg = 1000.0;
+    make_sheet(&sheet, 0, 0, 3000.0, 0.0);
+    set_sheet(&e, &sheet);
+    sl_engine_start(&e, SL_OP_BIT(SL_OP_CARGO));
+    shared = sl_engine_eta(&e, SL_OP_CARGO) - opt.cargo_setup_s;
+    CHECK(fabs(shared - 3000.0 * 60.0 / 300.0) < 1.0);
+
+    e.layout.holds[0].rate_kg_min = 500.0;
+    e.layout.holds[1].rate_kg_min = 500.0;
+    CHECK(fabs(sl_engine_eta(&e, SL_OP_CARGO) - opt.cargo_setup_s
+               - 3000.0 * 60.0 / 1000.0)
+          < 1.0);
+}
+
 static void test_pause_block_finish(void)
 {
     sl_engine_options opt;
@@ -684,6 +711,7 @@ void test_engine(void)
     test_split_and_distribute();
     test_distribution_modes();
     test_doors();
+    test_hold_rates();
     test_weights_and_limits();
     test_realistic_sequence();
     test_sequence_options();

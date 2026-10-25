@@ -3,7 +3,7 @@ import json
 from conftest import requires_devhost, wait_until
 from smartload_ui.main_window import MainWindow
 from smartload_ui.settings import Settings
-from smartload_ui.views.expert import cg_text, door_text
+from smartload_ui.views.expert import cg_text, door_text, fuel_text, phase_text
 
 PROFILE = {
     "schema_version": 1, "id": "mock-doors",
@@ -16,6 +16,17 @@ PROFILE = {
     "holds": [{"name": "Fwd", "max_kg": 2000, "door": "FWD cargo"},
               {"name": "Aft", "max_kg": 3000}],
 }
+
+
+def test_fuel_and_phase_text():
+    assert fuel_text(6000, 0.8, "kg") == "6,000 kg = 7,500 l (0.80 kg/l)"
+    assert fuel_text(6000, None, "kg").endswith("(0.80 kg/l)")
+    assert phase_text({}) == "-"
+    text = phase_text({"on_ground": True, "groundspeed_kt": 0.04,
+                       "engines_running": False, "parking_brake": True,
+                       "brake_holds": False, "beacon": False})
+    assert text == ("on ground yes · GS 0.0 kt · engines off · park brake "
+                    "set (no pressure) · beacon off")
 
 
 def test_door_and_cg_text():
@@ -70,4 +81,49 @@ def test_expert_zones_holds_doors(qapp, devhost, tmp_settings):
     assert wait_until(lambda: expert.door_labels["L1"].text() == "open"
                       and expert.door_labels["L2"].text() == "open"
                       and expert.door_labels["FWD cargo"].text() == "open")
+    window.close()
+
+
+@requires_devhost
+def test_expert_extras(qapp, devhost, tmp_settings):
+    (devhost.folder / "profiles").mkdir()
+    (devhost.folder / "profiles" / "mock.json").write_text(
+        json.dumps(PROFILE))
+    devhost.command("reload")
+    window = MainWindow(Settings(port=devhost.port, detail_level="expert"))
+    window.start()
+    expert = window.expert
+    view = window.view
+    assert wait_until(lambda: len(expert.zone_spins) == 2
+                      and view.state.get("state") == "IDLE")
+    assert expert.phase_label.text().startswith("on ground yes")
+    assert expert.fuel_label.text().startswith("3,000 kg = 3,750 l")
+
+    expert.seed.setValue(42)
+    expert.door_rates["L1"].setValue(25)
+    payload = view.loadsheet_payload()
+    assert payload["seed"] == 42 and payload["door_rates"] == {"L1": 25}
+
+    # Fuelling only
+    view.pax_spin.setValue(50)
+    view.fuel_spin.set_kg(6000)
+    expert.op_buttons["fuel"].click()
+    assert wait_until(lambda: (view.state.get("ops") or {}).get(
+        "fuel", {}).get("status") in ("setup", "running"))
+    assert view.state["ops"]["pax"]["status"] == "idle"
+    assert view.state["loadsheet"]["seed"] == 42
+    assert not expert.op_buttons["fuel"].isEnabled()
+    assert expert.op_buttons["pax"].isEnabled()
+    # Boarding added while fuelling runs
+    expert.op_buttons["pax"].click()
+    assert wait_until(lambda: view.state["ops"]["pax"]["status"] != "idle")
+    assert not expert.adapter.isEnabled()  # not while loading
+    window.view._command("abort")
+    assert wait_until(lambda: view.state.get("state") == "PLANNED")
+
+    # Adapter override
+    expert.adapter.setCurrentIndex(expert.adapter.findData("generic"))
+    assert wait_until(lambda: window.aircraft.get("adapter_override")
+                      == "generic")
+    assert "Adapter: generic" in window.log_view.toPlainText()
     window.close()

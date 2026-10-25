@@ -63,6 +63,7 @@ struct sl_app {
     char profiles_dir[1100];  /* "" = none */
     sl_profile profile;
     int has_profile;
+    char adapter_override[16];  /* "" = profile / detection */
     /* "flight" and "plan" objects of the loadsheet, echoed in the state */
     cJSON *sheet_flight;
     cJSON *sheet_plan;
@@ -212,6 +213,11 @@ static cJSON *aircraft_payload(const sl_app *app)
                             app->adapter != NULL ? app->adapter->name
                                                  : "none");
     cJSON_AddBoolToObject(p, "supported", app->adapter_ok);
+    if (app->adapter_override[0] != '\0') {
+        cJSON_AddStringToObject(p, "adapter_override", app->adapter_override);
+    } else {
+        cJSON_AddNullToObject(p, "adapter_override");
+    }
     if (app->has_profile) {
         cJSON *prof = cJSON_AddObjectToObject(p, "profile");
         cJSON_AddStringToObject(prof, "id", app->profile.id);
@@ -245,6 +251,7 @@ static cJSON *aircraft_payload(const sl_app *app)
         cJSON_AddStringToObject(h, "name", l->holds[i].name);
         add_kg_or_null(h, "max_kg", l->holds[i].max_kg);
         add_station(h, l->holds[i].station);
+        add_kg_or_null(h, "rate_kg_min", l->holds[i].rate_kg_min);
         if (l->holds[i].door > 0) {
             cJSON_AddStringToObject(h, "door",
                                     l->doors[l->holds[i].door - 1].name);
@@ -261,6 +268,8 @@ static cJSON *aircraft_payload(const sl_app *app)
                                                ? "pax"
                                                : "cargo");
         cJSON_AddBoolToObject(d, "default", l->doors[i].default_used);
+        add_kg_or_null(d, "boarding_rate", l->doors[i].board_rate);
+        add_kg_or_null(d, "deboarding_rate", l->doors[i].deboard_rate);
         cJSON_AddItemToArray(list, d);
     }
     cJSON_AddBoolToObject(caps, "doors_controlled",
@@ -280,6 +289,11 @@ static cJSON *aircraft_payload(const sl_app *app)
     add_kg_or_null(limits, "mtow_kg", l->mtow_kg);
     add_kg_or_null(limits, "mlw_kg", l->mlw_kg);
     add_kg(limits, "fuel_capacity_kg", sl_layout_fuel_capacity(l));
+    if (l->fuel_density_kg_l > 0.0) {
+        cJSON_AddNumberToObject(p, "fuel_density_kg_l", l->fuel_density_kg_l);
+    } else {
+        cJSON_AddNullToObject(p, "fuel_density_kg_l");
+    }
     if (sl_layout_seats(l) > 0) {
         cJSON_AddNumberToObject(limits, "seats", sl_layout_seats(l));
     } else {
@@ -338,6 +352,9 @@ static cJSON *loadsheet_json(const sl_app *app, const sl_loadsheet *s)
     add_kg(o, "block_fuel_kg", s->block_fuel_kg);
     cJSON_AddStringToObject(o, "distribution",
                             k_distribution_names[s->distribution]);
+    if (s->has_seed) {
+        cJSON_AddNumberToObject(o, "seed", (double)s->seed);
+    }
     if (s->distribution == SL_DIST_MANUAL) {
         cJSON *arr = cJSON_AddArrayToObject(o, "pax_zones");
         int i;
@@ -352,6 +369,19 @@ static cJSON *loadsheet_json(const sl_app *app, const sl_loadsheet *s)
             cJSON_AddItemToArray(
                 arr, cJSON_CreateNumber(round(s->hold_cargo_kg[i] * 10.0)
                                         / 10.0));
+        }
+    }
+    {
+        cJSON *rates = NULL;
+        int i;
+        for (i = 0; i < app->layout.n_doors; i++) {
+            if (s->door_rate[i] > 0.0) {
+                if (rates == NULL) {
+                    rates = cJSON_AddObjectToObject(o, "door_rates");
+                }
+                cJSON_AddNumberToObject(rates, app->layout.doors[i].name,
+                                        s->door_rate[i]);
+            }
         }
     }
     if (s->door_mask != 0) {
@@ -689,7 +719,9 @@ static void turn_options(const sl_app *app, sl_turn_options *out)
 
 static sl_adapter *choose_adapter(sl_app *app)
 {
-    const char *name = app->has_profile ? app->profile.adapter : "";
+    const char *name = app->adapter_override[0] != '\0'
+                           ? app->adapter_override
+                           : (app->has_profile ? app->profile.adapter : "");
 
     if (name[0] == '\0') {
         name = sl_adapter_is_toliss(&app->aircraft) ? "toliss" : "generic";
@@ -911,6 +943,42 @@ static int number_array(const cJSON *arr, const char *key, int n, double lo,
     return 0;
 }
 
+/* "door_rates": {"L1": 15, ...} boarding pax/min per pax door. */
+static int parse_door_rates(const sl_layout *l, const cJSON *rates,
+                            sl_loadsheet *s, char *err, size_t err_size)
+{
+    const cJSON *it;
+    int i;
+
+    if (rates == NULL || cJSON_IsNull(rates)) {
+        return 0;
+    }
+    if (!cJSON_IsObject(rates)) {
+        snprintf(err, err_size, "'door_rates' must be an object");
+        return -1;
+    }
+    cJSON_ArrayForEach(it, rates) {
+        int found = 0;
+        if (!cJSON_IsNumber(it) || it->valuedouble < 1.0
+            || it->valuedouble > 60.0) {
+            snprintf(err, err_size, "'door_rates': 1 to 60 pax/min");
+            return -1;
+        }
+        for (i = 0; i < l->n_doors; i++) {
+            if (l->doors[i].type == SL_DOOR_PAX
+                && strcmp(l->doors[i].name, it->string) == 0) {
+                s->door_rate[i] = it->valuedouble;
+                found = 1;
+            }
+        }
+        if (!found) {
+            snprintf(err, err_size, "'door_rates': unknown passenger door");
+            return -1;
+        }
+    }
+    return 0;
+}
+
 /* distribution, pax_zones, hold_cargo_kg and doors (docs/SPEC.md, 11.5). */
 static int parse_distribution(const sl_app *app, const cJSON *p,
                               sl_loadsheet *s, char *err, size_t err_size)
@@ -978,6 +1046,11 @@ static int parse_distribution(const sl_app *app, const cJSON *p,
             return -1;
         }
         s->manual_holds = 1;
+    }
+    if (parse_door_rates(l, cJSON_GetObjectItemCaseSensitive(p, "door_rates"),
+                         s, err, err_size)
+        != 0) {
+        return -1;
     }
     if (doors != NULL && !cJSON_IsNull(doors)) {
         const cJSON *it;
@@ -1081,6 +1154,17 @@ static int parse_loadsheet(const sl_app *app, const cJSON *p,
     s->max_pax = (int)max_pax;
     s->pax = (int)pax;
     s->seed = (unsigned long long)time(NULL);
+    {
+        double seed = -1.0;
+        if (opt_number(p, "seed", 0, 4294967295.0, &seed, err, err_size)
+            != 0) {
+            return -1;
+        }
+        if (seed >= 0.0) {
+            s->seed = (unsigned long long)seed;
+            s->has_seed = 1;
+        }
+    }
     if (parse_distribution(app, p, s, err, err_size) != 0) {
         return -1;
     }
@@ -1234,6 +1318,36 @@ static void handle_hello(sl_app *app, sl_app_client *c, const cJSON *req_id,
     send_msg(app, c->id, "options", sl_config_options_json(&app->cfg), NULL);
     send_msg(app, c->id, "aircraft", aircraft_payload(app), NULL);
     send_msg(app, c->id, "state", state_payload(app), NULL);
+}
+
+/* Adapter override for the current aircraft (Expert): auto, generic,
+ * toliss. Sets the aircraft up again, so not while loading. */
+static void handle_set_adapter(sl_app *app, int client_id,
+                               const cJSON *req_id, const cJSON *payload)
+{
+    const cJSON *name = cJSON_GetObjectItemCaseSensitive(payload, "adapter");
+    sl_state st = app->turn.state;
+
+    if (!cJSON_IsString(name)
+        || (strcmp(name->valuestring, "auto") != 0
+            && strcmp(name->valuestring, "generic") != 0
+            && strcmp(name->valuestring, "toliss") != 0)) {
+        send_error(app, client_id, req_id, "bad_value",
+                   "'adapter' must be auto, generic or toliss");
+        return;
+    }
+    if (st == SL_STATE_LOADING || st == SL_STATE_PAUSED
+        || st == SL_STATE_UNLOADING) {
+        send_error(app, client_id, req_id, "invalid_state",
+                   "Not while loading or unloading");
+        return;
+    }
+    snprintf(app->adapter_override, sizeof(app->adapter_override), "%s",
+             strcmp(name->valuestring, "auto") == 0 ? ""
+                                                     : name->valuestring);
+    SL_INFO("adapter override: %s", name->valuestring);
+    send_ack(app, client_id, req_id, "set_adapter");
+    sl_app_aircraft_changed(app);
 }
 
 static void handle_set_options(sl_app *app, int client_id,
@@ -1430,6 +1544,8 @@ static void on_line(void *user, int client_id, const char *line, size_t len)
         handle_set_options(app, client_id, req_id, payload);
     } else if (in_list(k_command_types, type->valuestring)) {
         handle_command(app, client_id, req_id, type->valuestring, payload);
+    } else if (strcmp(type->valuestring, "set_adapter") == 0) {
+        handle_set_adapter(app, client_id, req_id, payload);
     } else if (strcmp(type->valuestring, "probe") == 0) {
         cJSON *result = sl_app_probe(app);
         if (result != NULL) {
@@ -1683,6 +1799,14 @@ static double open_doors(sl_app *app, unsigned mask, int unloading,
         const sl_door *d = &app->layout.doors[i];
         double rate = unloading ? d->deboard_rate : d->board_rate;
         double ratio;
+        if (app->turn.has_sheet && app->turn.sheet.door_rate[i] > 0.0) {
+            /* per-flight boarding rate; deboarding in the same ratio */
+            rate = app->turn.sheet.door_rate[i];
+            if (unloading) {
+                rate *= (o->deboard_rate_min + o->deboard_rate_max)
+                        / (o->board_rate_min + o->board_rate_max);
+            }
+        }
         if (!(mask & (1u << i))) {
             continue;
         }
@@ -1832,6 +1956,7 @@ int sl_app_export_profile(sl_app *app, char *path_out, size_t size)
 
 void sl_app_aircraft_loaded(sl_app *app)
 {
+    app->adapter_override[0] = '\0'; /* for this aircraft only */
     app->setup_in = SL_APP_SETTLE_S;
 }
 

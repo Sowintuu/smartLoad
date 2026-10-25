@@ -26,12 +26,12 @@ static const char *const k_a346 =
     "\"cabin\":{\"zones\":[{\"name\":\"Fwd\",\"seats\":220},"
     "{\"id\":\"AFT\",\"seats\":220}]},"
     "\"holds\":[{\"id\":\"FWD\",\"max_kg\":30482,\"door\":\"FWD cargo\","
-    "\"station\":3},"
+    "\"station\":3,\"type\":\"uld\"},"
     "{\"id\":\"AFT\",\"name\":\"Aft + bulk\",\"max_kg\":26329}],"
     "\"doors\":[{\"id\":\"L1\",\"type\":\"pax\",\"index\":0,\"default\":true,"
     "\"boarding_rate\":15},{\"id\":\"L2\",\"type\":\"pax\",\"index\":2},"
     "{\"id\":\"FWD cargo\",\"type\":\"cargo\",\"index\":0}],"
-    "\"fuel\":{\"rate_kg_min\":1500,"
+    "\"fuel\":{\"rate_kg_min\":1500,\"density_kg_l\":0.79,"
     "\"tanks\":[{\"index\":0,\"name\":\"Center\"},{\"index\":7,"
     "\"name\":\"Trim\"}],\"sequence\":[[1,2,3,4],[0,7]]},"
     "\"toliss\":{\"apply_interval_s\":2,\"ext_pwr_index\":3}}";
@@ -70,6 +70,8 @@ static void test_parse(void)
     CHECK(!p.doors[1].default_used);
     CHECK(p.doors[1].index == 2 && p.doors[2].type == SL_DOOR_CARGO);
     CHECK(p.doors[0].board_rate == 15.0);
+    CHECK(p.holds[0].rate_kg_min == 500.0 && p.holds[1].rate_kg_min == 0.0);
+    CHECK(p.fuel_density_kg_l == 0.79);
     CHECK(p.fuel_rate_kg_min == 1500.0);
     CHECK(p.apply_interval_s == 2.0 && p.ext_pwr_index == 3);
     /* tanks 0 and 7 named, 1-4 only in the sequence */

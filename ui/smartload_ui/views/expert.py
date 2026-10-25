@@ -1,17 +1,46 @@
-"""Expert level: passengers per zone, freight per hold, doors."""
+"""Expert level: passengers per zone, freight per hold, doors, single
+operations, seed, adapter override, raw phase inputs."""
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QGridLayout, QGroupBox, QLabel, QSpinBox,
-    QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
+    QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from smartload_ui.views.load import MassSpinBox
+from smartload_ui import display
+from smartload_ui.views.load import RUNNING, STARTABLE, MassSpinBox
+
+# (label, protocol value)
+ADAPTERS = (("Automatic", "auto"), ("Generic", "generic"),
+            ("ToLiss", "toliss"))
+# (button text, operation)
+SINGLE_OPS = (("Start boarding", "pax"), ("Start cargo", "cargo"),
+              ("Start fuelling", "fuel"))
+DEFAULT_FUEL_DENSITY = 0.8  # kg/l, Jet A-1
 
 # (label, protocol value)
 DISTRIBUTIONS = (("Even (by seats)", "even"), ("Front first", "front"),
                  ("Rear first", "rear"), ("Random", "random"),
                  ("Manual", "manual"))
+
+
+def fuel_text(fuel_kg, density, units):
+    """'6,000 kg = 7,500 l (0.80 kg/l)'."""
+    density = density or DEFAULT_FUEL_DENSITY
+    return (f"{display.format_mass(fuel_kg, units)} = "
+            f"{fuel_kg / density:,.0f} l ({density:.2f} kg/l)")
+
+
+def phase_text(phase):
+    """Raw phase inputs of the state, for debugging."""
+    if not phase:
+        return "-"
+    return (f"on ground {'yes' if phase.get('on_ground') else 'no'} · "
+            f"GS {phase.get('groundspeed_kt', 0):.1f} kt · engines "
+            f"{'running' if phase.get('engines_running') else 'off'} · "
+            f"park brake {'set' if phase.get('parking_brake') else 'off'}"
+            f"{'' if phase.get('brake_holds', True) else ' (no pressure)'}"
+            f" · beacon {'on' if phase.get('beacon') else 'off'}")
 
 
 def door_text(door_state):
@@ -31,6 +60,8 @@ class ExpertView(QWidget):
     loadsheet when the Expert level is active."""
 
     edited = Signal()
+    start_ops = Signal(list)       # ["pax"] etc.
+    adapter_selected = Signal(str)  # auto, generic, toliss
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
@@ -43,8 +74,43 @@ class ExpertView(QWidget):
         self.hold_spins = []
         self.door_checks = {}
         self.door_labels = {}
+        self.door_rates = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+
+        self.ops_box = QGroupBox("Loading (Expert)")
+        ops = QGridLayout(self.ops_box)
+        row = QHBoxLayout()
+        self.op_buttons = {}
+        for text, op in SINGLE_OPS:
+            button = QPushButton(text)
+            button.clicked.connect(lambda _, o=op: self.start_ops.emit([o]))
+            row.addWidget(button)
+            self.op_buttons[op] = button
+        ops.addLayout(row, 0, 0, 1, 2)
+        self.seed = QSpinBox()
+        self.seed.setRange(-1, 999999)
+        self.seed.setSpecialValueText("random")
+        self.seed.setValue(-1)
+        self.seed.setToolTip("The same seed gives the same loading run")
+        self.seed.valueChanged.connect(self._user_edit)
+        ops.addWidget(QLabel("Random seed"), 1, 0)
+        ops.addWidget(self.seed, 1, 1)
+        self.adapter = QComboBox()
+        for text, value in ADAPTERS:
+            self.adapter.addItem(text, value)
+        self.adapter.setToolTip("For this aircraft until another one loads")
+        self.adapter.currentIndexChanged.connect(self._on_adapter)
+        ops.addWidget(QLabel("Adapter"), 2, 0)
+        ops.addWidget(self.adapter, 2, 1)
+        self.fuel_label = QLabel("-")
+        ops.addWidget(QLabel("Fuel on board"), 3, 0)
+        ops.addWidget(self.fuel_label, 3, 1)
+        self.phase_label = QLabel("-")
+        self.phase_label.setWordWrap(True)
+        ops.addWidget(self.phase_label, 4, 0, 1, 2)
+        ops.setColumnStretch(1, 1)
+        layout.addWidget(self.ops_box)
 
         self.cabin_box = QGroupBox("Cabin")
         cabin = QVBoxLayout(self.cabin_box)
@@ -88,7 +154,12 @@ class ExpertView(QWidget):
         self._clear(self.hold_grid)
         self._clear(self.door_grid)
         self.zone_spins, self.zone_labels, self.hold_spins = [], [], []
-        self.door_checks, self.door_labels = {}, {}
+        self.door_checks, self.door_labels, self.door_rates = {}, {}, {}
+        index = self.adapter.findData(aircraft.get("adapter_override")
+                                      or "auto")
+        self.adapter.blockSignals(True)
+        self.adapter.setCurrentIndex(max(index, 0))
+        self.adapter.blockSignals(False)
         for row, zone in enumerate(aircraft.get("zones") or []):
             spin = QSpinBox()
             spin.setRange(0, zone.get("seats") or 999)
@@ -109,6 +180,10 @@ class ExpertView(QWidget):
             spin.valueChanged.connect(self._user_edit)
             self.hold_grid.addWidget(QLabel(hold.get("name", "?")), row, 0)
             self.hold_grid.addWidget(spin, row, 1)
+            rate = hold.get("rate_kg_min")
+            self.hold_grid.addWidget(QLabel(
+                f"own loader {rate:.0f} kg/min" if rate else
+                "shared loader"), row, 2)
             self.hold_spins.append(spin)
         for row, door in enumerate(aircraft.get("doors") or []):
             name = door.get("name", "?")
@@ -117,6 +192,17 @@ class ExpertView(QWidget):
                 widget.setChecked(bool(door.get("default")))
                 widget.toggled.connect(self._user_edit)
                 self.door_checks[name] = widget
+                rate = QSpinBox()
+                rate.setRange(0, 60)
+                rate.setSpecialValueText("default")
+                rate.setSuffix(" pax/min")
+                rate.setToolTip(
+                    f"Boarding rate of {name} for this flight"
+                    + (f" (profile: {door['boarding_rate']:.0f})"
+                       if door.get("boarding_rate") else ""))
+                rate.valueChanged.connect(self._user_edit)
+                self.door_rates[name] = rate
+                self.door_grid.addWidget(rate, row, 2)
             else:
                 widget = QLabel(name)
             label = QLabel("-")
@@ -153,12 +239,20 @@ class ExpertView(QWidget):
                  if check.isChecked()]
         if doors:
             payload["doors"] = doors
+        rates = {name: spin.value() for name, spin in self.door_rates.items()
+                 if spin.value() > 0}
+        if rates:
+            payload["door_rates"] = rates
+        if self.seed.value() >= 0:
+            payload["seed"] = self.seed.value()
         return payload
 
     def set_from_sheet(self, sheet):
         """Shows the plugin's loadsheet (without emitting edited)."""
-        widgets = ([self.distribution, self.manual_holds] + self.zone_spins
-                   + self.hold_spins + list(self.door_checks.values()))
+        widgets = ([self.distribution, self.manual_holds, self.seed]
+                   + self.zone_spins + self.hold_spins
+                   + list(self.door_checks.values())
+                   + list(self.door_rates.values()))
         for widget in widgets:
             widget.blockSignals(True)
         index = self.distribution.findData(sheet.get("distribution", "even"))
@@ -173,6 +267,10 @@ class ExpertView(QWidget):
         if chosen:
             for name, check in self.door_checks.items():
                 check.setChecked(name in chosen)
+        rates = sheet.get("door_rates") or {}
+        for name, spin in self.door_rates.items():
+            spin.setValue(int(rates.get(name, 0)))
+        self.seed.setValue(int(sheet.get("seed", -1)))
         for widget in widgets:
             widget.blockSignals(False)
         self._quiet = True
@@ -191,6 +289,19 @@ class ExpertView(QWidget):
             label = self.door_labels.get(door.get("name"))
             if label is not None:
                 label.setText(door_text(door))
+        current_kg = (state.get("current") or {}).get("fuel_kg")
+        self.fuel_label.setText(
+            fuel_text(current_kg, self.aircraft.get("fuel_density_kg_l"),
+                      self.settings.units)
+            if current_kg is not None else "-")
+        self.phase_label.setText(phase_text(state.get("phase")))
+        can_start = state.get("state") in STARTABLE + RUNNING
+        ops = state.get("ops") or {}
+        for op, button in self.op_buttons.items():
+            status = (ops.get(op) or {}).get("status", "idle")
+            button.setEnabled(bool(state) and can_start
+                              and status in ("idle", "done"))
+        self.adapter.setEnabled(state.get("state") not in RUNNING)
 
     # ---- internals --------------------------------------------------------
 
@@ -200,6 +311,10 @@ class ExpertView(QWidget):
             item = grid.takeAt(0)
             if item.widget() is not None:
                 item.widget().deleteLater()
+
+    def _on_adapter(self, *_):
+        if not self._quiet:
+            self.adapter_selected.emit(self.adapter.currentData())
 
     def _user_edit(self, *_):
         if not self._quiet:

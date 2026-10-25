@@ -157,6 +157,9 @@ class MainWindow(QMainWindow):
         content_layout.addWidget(self.details)
         self.expert = ExpertView(self.settings)
         self.expert.edited.connect(self.view.expert_edited)
+        self.expert.start_ops.connect(
+            lambda ops: self.view.start_ops(ops, f"Start {ops[0]}"))
+        self.expert.adapter_selected.connect(self._set_adapter)
         self.view.expert = self.expert
         content_layout.addWidget(self.expert)
         self.options_view = OptionsView(self.connection, self.settings)
@@ -204,6 +207,16 @@ class MainWindow(QMainWindow):
         self.settings.port = dialog.port_spin.value()
         settings_mod.save(self.settings)
         self.start()
+
+    def _set_adapter(self, adapter):
+        def on_reply(message):
+            if message.get("type") == "error":
+                self.add_log("Adapter not changed: "
+                             f"{message['payload'].get('message')}", "error")
+            else:
+                self.add_log(f"Adapter: {adapter}")
+
+        self.connection.send("set_adapter", {"adapter": adapter}, on_reply)
 
     def _set_units(self, units):
         self.view.set_units(units)

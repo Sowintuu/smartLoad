@@ -23,6 +23,10 @@
 #endif
 
 #define MAX_PROFILE_FILES 64
+/* Loader rates per hold type: belt loader ~15-25 pieces/min, one ULD
+ * every 2-4 min. */
+#define HOLD_BULK_KG_MIN 300.0
+#define HOLD_ULD_KG_MIN 500.0
 #define FILE_NAME_LEN 256
 
 /* ---- small regular expressions ------------------------------------------ */
@@ -266,6 +270,24 @@ static void parse_doors(parse_ctx *ctx, sl_profile *p, const cJSON *doors)
     }
 }
 
+/* Hold type bulk/ULD with default rates (docs/SPEC.md, 7.3). */
+static void parse_hold_rate(parse_ctx *ctx, const cJSON *obj, sl_hold *h)
+{
+    char type[8] = "";
+
+    if (get_str(ctx, obj, "type", "holds.type", type, sizeof(type))) {
+        if (strcmp(type, "bulk") == 0) {
+            h->rate_kg_min = HOLD_BULK_KG_MIN;
+        } else if (strcmp(type, "uld") == 0) {
+            h->rate_kg_min = HOLD_ULD_KG_MIN;
+        } else {
+            field_error(ctx, "holds.type", "must be \"bulk\" or \"uld\"");
+        }
+    }
+    get_num(ctx, obj, "rate_kg_min", "holds.rate_kg_min", 10, 5000,
+            &h->rate_kg_min);
+}
+
 /* holds[].door names a cargo door; stored as layout door index + 1. */
 static void resolve_hold_doors(parse_ctx *ctx, sl_profile *p)
 {
@@ -330,6 +352,7 @@ static void parse_holds(parse_ctx *ctx, sl_profile *p, const cJSON *holds)
         }
         get_num(ctx, it, "max_kg", "holds.max_kg", 0, 200000, &h->max_kg);
         h->station = get_station(ctx, it, "holds.station");
+        parse_hold_rate(ctx, it, h);
         get_str(ctx, it, "door", "holds.door", p->hold_door[p->n_holds - 1],
                 sizeof(p->hold_door[0]));
     }
@@ -362,6 +385,8 @@ static void parse_fuel(parse_ctx *ctx, sl_profile *p, const cJSON *f)
 
     get_num(ctx, f, "rate_kg_min", "fuel.rate_kg_min", 50, 10000,
             &p->fuel_rate_kg_min);
+    get_num(ctx, f, "density_kg_l", "fuel.density_kg_l", 0.6, 1.0,
+            &p->fuel_density_kg_l);
     tanks = get_typed(ctx, f, "tanks", "fuel.tanks", 1);
     cJSON_ArrayForEach(it, tanks) {
         double index = -1.0;
@@ -677,6 +702,7 @@ void sl_profile_apply(const sl_profile *p, sl_layout *layout)
     set_if(&layout->mzfw_kg, p->mzfw_kg);
     set_if(&layout->mtow_kg, p->mtow_kg);
     set_if(&layout->mlw_kg, p->mlw_kg);
+    set_if(&layout->fuel_density_kg_l, p->fuel_density_kg_l);
     for (i = 0; i < p->n_variants; i++) {
         if (sim_mtow >= p->variants[i].min_sim_mtow_kg
             && (variant == NULL

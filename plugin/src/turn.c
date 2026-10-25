@@ -239,6 +239,12 @@ const char *sl_turn_start(sl_turn *t, int mask, const sl_phase *phase)
     case SL_STATE_UNLOADING:
         return "busy_unloading";
     case SL_STATE_LOADING:
+        /* e.g. "start fuelling" while boarding runs */
+        sl_engine_add(&t->engine, mask & SL_OPS_ALL);
+        if (t->time_factor == 0) {
+            sl_engine_finish(&t->engine);
+        }
+        check_done(t);
         return NULL;
     case SL_STATE_PAUSED:
         return sl_turn_resume(t);
@@ -256,6 +262,9 @@ const char *sl_turn_start(sl_turn *t, int mask, const sl_phase *phase)
     }
     if (t->opt.block_above_limits && sl_turn_target_exceeded(t) != 0) {
         return "limit_exceeded";
+    }
+    if (t->sheet.has_seed) {
+        sl_rng_seed(&t->engine.rng, t->sheet.seed);
     }
     sl_engine_start(&t->engine, mask & SL_OPS_ALL);
     set_state(t, SL_STATE_LOADING);

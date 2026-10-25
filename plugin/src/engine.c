@@ -332,6 +332,30 @@ void sl_engine_start(sl_engine *e, int mask)
     }
 }
 
+void sl_engine_add(sl_engine *e, int mask)
+{
+    int k;
+
+    for (k = 0; k < SL_OP_COUNT; k++) {
+        sl_op *op = &e->ops[k];
+        if (!(mask & SL_OP_BIT(k))
+            || (op->status != SL_OP_IDLE && op->status != SL_OP_DONE)) {
+            continue;
+        }
+        if (k == SL_OP_FUEL) {
+            draw_overfill(e);
+        }
+        memset(op, 0, sizeof(*op));
+        refresh_op(e, (sl_op_kind)k);
+        if (op_complete(e, (sl_op_kind)k)) {
+            snap(e, (sl_op_kind)k);
+            op->status = SL_OP_DONE;
+        } else {
+            op->status = SL_OP_WAITING;
+        }
+    }
+}
+
 void sl_engine_stop(sl_engine *e)
 {
     int k;
@@ -540,6 +564,33 @@ static int bags_available(const sl_engine *e)
 }
 
 /* Moves up to amount kg of freight; returns the moved mass. */
+/*
+ * Freight rate now: holds with their own loader (profile: bulk/ULD) work
+ * in parallel, so their rates add up; the others share one loader.
+ */
+static double freight_rate(const sl_engine *e)
+{
+    double rate = 0.0;
+    int shared = 0;
+    int i;
+
+    for (i = 0; i < e->layout.n_holds; i++) {
+        if (fabs(e->target.cargo_kg[i] - e->current.cargo_kg[i])
+            < CARGO_EPS_KG) {
+            continue;
+        }
+        if (e->layout.holds[i].rate_kg_min > 0.0) {
+            rate += e->layout.holds[i].rate_kg_min;
+        } else {
+            shared = 1;
+        }
+    }
+    if (shared || rate <= 0.0) {
+        rate += e->opt.freight_rate_kg_min;
+    }
+    return rate;
+}
+
 static double move_freight(sl_engine *e, double amount, int direction)
 {
     double need_sum = 0.0;
@@ -608,7 +659,7 @@ static void run_cargo(sl_engine *e, double dt)
             e->load_changed = 1;
             op->next_event = sl_rng_exp(&e->rng, 60.0 / e->opt.bag_rate_min);
         } else if (freight_dir != 0) {
-            double rate = op->rate / 60.0 * e->freight_noise;
+            double rate = freight_rate(e) / 60.0 * e->freight_noise;
             double moved = move_freight(e, rate * t, freight_dir);
             if (moved <= 0.0) {
                 return;
@@ -841,7 +892,7 @@ static double work_time(const sl_engine *e, sl_op_kind kind)
     }
     case SL_OP_CARGO: {
         double f = fabs(freight_diff(e));
-        return f * 60.0 / e->opt.freight_rate_kg_min
+        return f * 60.0 / freight_rate(e)
                + fabs((double)bags_diff(e)) * 60.0 / e->opt.bag_rate_min;
     }
     case SL_OP_FUEL: {

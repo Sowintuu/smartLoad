@@ -29,6 +29,7 @@ typedef struct sl_hold {
     /* + 1 so that a zeroed layout means "none": */
     int station;    /* XP12 payload station + 1, 0 = none */
     int door;       /* cargo door (layout index) + 1, 0 = none */
+    double rate_kg_min;  /* own loader (bulk/ULD), 0 = shared loader */
 } sl_hold;
 
 typedef enum sl_door_type {
@@ -65,6 +66,7 @@ typedef struct sl_layout {
     double mtow_kg;  /* 0 = unknown */
     double mzfw_kg;  /* 0 = unknown */
     double mlw_kg;   /* 0 = unknown */
+    double fuel_density_kg_l;  /* 0 = unknown (UI shows litres with 0.8) */
 } sl_layout;
 
 typedef struct sl_load {
@@ -90,7 +92,9 @@ typedef struct sl_loadsheet {
     int manual_holds;                    /* hold_cargo_kg given */
     double hold_cargo_kg[SL_MAX_HOLDS];  /* freight per hold */
     unsigned door_mask;   /* pax doors to use (layout bits), 0 = default */
-    unsigned long long seed;             /* SL_DIST_RANDOM */
+    double door_rate[SL_MAX_DOORS];  /* boarding pax/min, 0 = layout's */
+    unsigned long long seed;   /* SL_DIST_RANDOM, and loading if has_seed */
+    int has_seed;              /* given by the user: reproducible run */
     double pax_weight_kg;
     int bags;
     double bag_weight_kg;

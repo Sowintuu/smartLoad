@@ -64,6 +64,7 @@ typedef struct sl_profile {
     sl_door doors[SL_MAX_DOORS];
     /* fuel */
     double fuel_rate_kg_min;  /* 0 = option value */
+    double fuel_density_kg_l; /* 0 = unknown */
     int n_tanks;
     sl_profile_tank tanks[SL_MAX_TANKS];
     /* ToLiss adapter */

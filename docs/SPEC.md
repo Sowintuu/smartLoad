@@ -398,6 +398,10 @@ Expert options:
   - bulk/belt loader: ~ 15–25 pieces/min (≈ 250–400 kg/min),
   - ULD: one ULD every 2–4 min (≈ 500 kg/min average).
 - Unloading uses the same rates (slightly faster by default).
+- M5b: profile `holds[].type` `bulk` (300 kg/min) or `uld` (500 kg/min)
+  or `rate_kg_min` gives a hold its own loader; such holds work in
+  parallel (rates add up), the others share one loader at the option
+  rate. Shipped: A319 bulk, A346 ULD.
 - Unloading runs in parallel with deboarding by default (bags first, then
   freight); option `unload_parallel` off (UI: "Unload the holds while
   passengers deboard"): the holds wait for the last passenger (decision
@@ -951,7 +955,8 @@ named. Unit conversion is done only in the UI.
 | `get_state` | – | Request a full `state` message. |
 | `get_aircraft` | – | Request `aircraft` (identity, adapter, profile, capabilities, limits). |
 | `set_loadsheet` | loadsheet (11.5) | Set or change the target. |
-| `start` | `{ops: ["pax","cargo","fuel"] \| "all"}` | Start operations (default all). |
+| `start` | `{ops: ["pax","cargo","fuel"] \| "all"}` | Start operations (default all). During loading it adds operations that are not running ("Start fuelling" while boarding). |
+| `set_adapter` | `{adapter: auto\|generic\|toliss}` | Adapter override for the current aircraft (Expert); sets the aircraft up again; not while loading/unloading; forgotten when another aircraft loads. |
 | `pause` / `resume` | – | Pause/resume all operations. |
 | `abort` | – | Stop operations, keep current load. |
 | `deboard` | – | Start deboarding + unloading (fuel stays). |
@@ -1072,7 +1077,12 @@ state for display and the loadsheet).
 M5 fields (optional): `distribution` (`even|front|rear|random|manual`),
 `pax_zones` (pax per zone, must add up to `pax`; sets `manual`),
 `hold_cargo_kg` (freight per hold, must add up to `cargo_kg` or sets it),
-`doors` (pax door names to use). The loadsheet in the state echoes them.
+`doors` (pax door names to use), `door_rates` (`{"L1": 25}` boarding
+pax/min per door for this flight; deboarding in the same ratio), `seed`
+(0–999999: the same seed gives the same loading run). The loadsheet in the
+state echoes them. `aircraft` also has `fuel_density_kg_l` (null =
+unknown), `adapter_override`, door `boarding_rate`/`deboarding_rate` and
+hold `rate_kg_min`.
 `aircraft` lists `doors` (`{name, type, default}`), holds with `door` and
 `station`, zones with `station`, and `capabilities.doors_controlled`;
 `state` has `doors` (`[{name, open: 0..1|null, wanted}]`) and
@@ -1146,10 +1156,14 @@ every level once a loadsheet exists.
 - The Standard weights box shows the CG (% MAC) when the aircraft provides
   it.
 
-Later (moved out of M5, decision 2026-10-25): per-hold bulk/ULD and rates,
-per-door rates in the UI, fuel density/litres/truck vs hydrant, manual
-start of single operations, no-shows, random seed, adapter override, raw
-phase inputs. (Probe and profile export are in the Options, M4.)
+**Expert, M5b** (adds): Start boarding / Start cargo / Start fuelling
+(single operations, also while others run), random seed, adapter override
+(Automatic, Generic, ToLiss), fuel on board in kg and litres (profile
+`fuel.density_kg_l`, default 0.80), raw phase inputs (on ground, GS,
+engines, park brake + pressure, beacon), per-door boarding rate, the
+loader of each hold (own bulk/ULD loader or shared). No-shows: not built
+(decision 2026-10-25). Truck vs hydrant: not built. (Probe and profile
+export are in the Options, M4.)
 
 ### 12.3 SimBrief
 
@@ -1356,7 +1370,7 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | M3 | Ground services (chocks/GPU, auto-deboard), commands, published datarefs. | done |
 | M4 | ToLiss adapter + A319/A346 profiles, profiles in general, dataref probe, profile export. | done (sim-verified 2026-10-25) |
 | M5 | Expert view (zones, holds, doors), doors control, distribution modes, payload stations, CG, external change detection. | done (sim-verified on the ToLiss A319, 2026-10-25) |
-| M5b | Expert extras: bulk/ULD rates, per-door rates in the UI, fuel density/litres, single operations, no-shows, seed, adapter override, raw phase inputs. | |
+| M5b | Expert extras: bulk/ULD rates, per-door rates, fuel density/litres, single operations, seed, adapter override, raw phase inputs (no-shows dropped). | done (unit/e2e tests) |
 | T1 | **Test session with X-Plane** (Linux), fix datarefs and tuning. | done 2026-10-25 (TESTPLAN results) |
 | M6 | Windows and macOS builds, CI, packaging, README/user guide, first public release (GPL). | |
 
