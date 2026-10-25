@@ -1,0 +1,127 @@
+# smartLoad – User guide
+
+smartLoad loads your aircraft in X-Plane 12 the way a real turnaround
+works: passengers board through the doors, bags and freight go into the
+holds, the fuel truck pumps at a realistic rate, and the ground crew places
+and removes chocks and the ground power unit (GPU). Everything is driven
+from a small control window. The full technical description is in
+[SPEC.md](SPEC.md).
+
+## Installation
+
+1. Plugin (Linux): `scripts/install_linux.sh "/path/to/X-Plane 12"` builds,
+   tests and installs it to `X-Plane 12/Resources/plugins/smartLoad/`.
+   Windows and macOS builds come from the CI (GitHub Actions artifacts):
+   copy the `smartLoad` folder into `Resources/plugins/`.
+2. Control window: `cd ui && python3 -m venv .venv && . .venv/bin/activate
+   && pip install -e .`, then start it with `smartload-ui`.
+3. Start X-Plane and load a flight. The window shows "Connected to
+   smartLoad …" and the aircraft. (In X-Plane's main menu the plugin does
+   not answer yet – that is normal.)
+
+## Supported aircraft
+
+| Aircraft | How |
+|---|---|
+| ToLiss A319, A340-600 | ToLiss adapter + shipped profile: passengers, cargo per hold and fuel through ToLiss's own loading interface; ToLiss chocks, GPU, doors and CG. |
+| Other ToLiss Airbus | ToLiss adapter without profile (untested): works, but without limits, seats and door list. |
+| Any other aircraft | Generic adapter: X-Plane's payload and fuel datarefs, X-Plane 12's own (visible) chocks and GPU cart. A profile adds limits, zones, holds, doors and payload stations. |
+
+The aircraft line in the window says which adapter and profile are used,
+e.g. "ToLiss A319 (A319) · toliss adapter · profile ToLiss A319 (untested)".
+
+## A typical turnaround
+
+1. **Start at a gate**, engines off. smartLoad empties the cabin and holds
+   (fuel stays; option "Empty aircraft when loaded"), places the chocks and
+   orders the GPU. On a ToLiss it also takes over the doors (all closed).
+2. **Plan the load**: enter your SimBrief Pilot ID and press **Fetch**, or
+   type passengers, cargo and block fuel. The SimBrief values only fill the
+   form; you can change everything.
+3. **Start loading**. Fuel and cargo start first, boarding at the latest 10
+   minutes after the start (option). Doors open when they are needed. Use
+   the **Speed** selector (1×–10×, Instant) if you are in a hurry, **Finish
+   now** to complete at once, **Pause**/**Stop** to interrupt.
+4. **Loadsheet**: when everything is loaded the final loadsheet opens
+   (button **Loadsheet** or Ctrl+L any time).
+5. **Departure**: once loading is complete (or after **Ready for
+   departure**) the ground crew watches the aircraft:
+   - EXT PWR switched off in the cockpit → GPU removed.
+   - Parking brake set (again) → chocks removed – but only when the brake
+     really holds (a cold & dark Airbus has no brake pressure; set the
+     brake after the hydraulics are on).
+   - Beacon on → chocks and GPU removed.
+6. **Arrival**: stopped with parking brake set, engines and beacon off for
+   10 s → chocks, then GPU; deboarding starts automatically after 60 s
+   (option). Holds are unloaded while the passengers leave (option "Unload
+   the holds while passengers deboard").
+
+You can always use the buttons **Remove chocks / Place chocks** and
+**Disconnect GPU / Connect GPU**, the X-Plane menu **Plugins → smartLoad**,
+or the commands `smartLoad/…` (bindable in X-Plane's keyboard settings).
+
+## Detail levels (View menu)
+
+- **Simple**: SimBrief, passengers, cargo, block fuel, controls, progress,
+  chocks and GPU.
+- **Standard**: adds passenger and bag weights, bags, taxi and trip fuel,
+  the weights table (ZFW / TOW / LAW: plan, target, actual, max – red when
+  above a limit), CG (% MAC, ToLiss), tanks and holds, and all options.
+- **Expert**: adds
+  - **Loading**: start boarding, cargo or fuelling on their own (also
+    while something else runs), a random seed for reproducible runs, the
+    adapter (Automatic / Generic / ToLiss) for this aircraft, fuel in kg
+    and litres, the raw inputs smartLoad sees (on ground, ground speed,
+    engines, parking brake, beacon).
+  - **Cabin**: distribution of the passengers (even, front first, rear
+    first, random, manual per zone).
+  - **Freight per hold**: set the freight of each hold yourself; each hold
+    shows whether it has its own loader (bulk/ULD) or shares one.
+  - **Doors**: which passenger doors to use (A340: L1 + L2 by default),
+    a boarding rate per door for this flight, and the live state of every
+    door.
+
+## Doors (ToLiss and profiles with doors)
+
+smartLoad opens a door when an operation needs it and closes it 1–3
+minutes (passenger doors) or 0.5–2 minutes (cargo doors) after the work,
+like the crew would. While a door is still opening, or if you close it,
+the operation shows "waiting for door". smartLoad never reopens a door you
+closed. On departure all doors close.
+
+## Using the ToLiss loading tools at the same time
+
+If you change passengers, cargo or fuel in the ToLiss ISCS (or another
+tool) while smartLoad is in control, smartLoad notices it: running
+operations pause ("Load changed outside smartLoad …"), the new values
+become smartLoad's current load, and **Resume** continues from there.
+smartLoad never writes over your change.
+
+## Profiles
+
+Profiles are JSON files describing an aircraft: limits (MZFW, MTOW, MLW,
+weight variants), cabin zones with seats, holds with limits, doors, tank
+names and fuelling sequence, payload stations. smartLoad looks for
+`smartLoad.json` in the aircraft folder first, then in
+`Resources/plugins/smartLoad/profiles/`. Format: [SPEC.md](SPEC.md),
+section 10.
+
+**Options → Diagnostics → Export aircraft profile** writes a starting
+profile with everything smartLoad read from the sim to
+`smartLoad/exports/`. Complete it (limits, seats) and copy it to
+`profiles/` or into the aircraft folder as `smartLoad.json`.
+
+## Troubleshooting
+
+- **Run dataref probe** (Options → Diagnostics, or the X-Plane menu)
+  checks every dataref and command smartLoad uses for the aircraft; the
+  window lists the missing ones, `smartLoad.log` has the details.
+- Log files: `Resources/plugins/smartLoad/smartLoad.log`, and X-Plane's
+  `Log.txt` (lines starting with `smartLoad:`).
+- Settings: `Resources/plugins/smartLoad/smartLoad.json` (also changed by
+  the window's options).
+- The window cannot connect: is a flight loaded (not the main menu)? Is
+  port 52525 free?
+- Loading does not continue: look at the status next to the progress bars
+  – "aircraft moving", "engines running" (fuel), "waiting for door",
+  "simulator paused" (option "Continue while X-Plane is paused").

@@ -5,22 +5,28 @@ X-Plane 12, with SimBrief import and automatic chocks / ground power handling.
 Priority aircraft: ToLiss A319 and A340-600; other aircraft via a generic
 adapter and JSON profiles.
 
-Status: **milestone M3** – real-time loading of passengers, bags, cargo and
-fuel for any aircraft (generic adapter), SimBrief import, weight limits,
-airline-style loadsheet, chocks/GPU and automatic deboarding, X-Plane
-commands and datarefs, Simple and Standard view. Not yet tested inside
-X-Plane. See [docs/SPEC.md](docs/SPEC.md) for the full
-specification and the milestones.
+Status: **milestones M0–M5b done** and tested in X-Plane 12.4 (Linux) with
+the Laminar A330 and the ToLiss A319 / A340-600: real-time loading of
+passengers, bags, cargo and fuel, SimBrief import, weight limits and CG,
+airline-style loadsheet, doors, chocks/GPU (X-Plane 12 ground services or
+ToLiss), automatic deboarding, detection of changes made with other tools,
+aircraft profiles, Simple / Standard / Expert view. Windows and macOS
+builds come from the CI (M6, not yet tested in X-Plane).
+
+- **Users:** [docs/USER_GUIDE.md](docs/USER_GUIDE.md)
+- **Specification and milestones:** [docs/SPEC.md](docs/SPEC.md)
+- **Test results in the sim:** [docs/TESTPLAN.md](docs/TESTPLAN.md)
 
 ## Repository layout
 
 | Path | Content |
 |---|---|
-| `docs/` | Specification |
+| `docs/` | Specification, user guide, test plan and results, ToLiss dataref dumps |
 | `plugin/` | X-Plane plugin (C11, CMake) |
 | `ui/` | Control window (Python, PySide6) – see [ui/README.md](ui/README.md) |
 | `profiles/` | Aircraft profiles (JSON) |
-| `scripts/` | Install helper |
+| `scripts/` | Install helper; `scripts/sim/` helpers for testing with a running X-Plane (Web API) |
+| `.github/workflows/` | CI: Linux build + tests, Windows and macOS builds |
 
 ## Quick start (Linux)
 
@@ -30,9 +36,7 @@ cd ui && python3 -m venv .venv && . .venv/bin/activate && pip install -e .
 smartload-ui                                      # start X-Plane first
 ```
 
-Before the first flight read [docs/TESTPLAN.md](docs/TESTPLAN.md) – in
-particular: do not load a ToLiss with smartLoad until the ToLiss adapter
-(M4) exists.
+Then read the [user guide](docs/USER_GUIDE.md).
 
 ## Building the plugin (Linux)
 
@@ -75,8 +79,13 @@ change the simulated aircraft:
 | `pause 0\|1` | simulator pause |
 | `fuel <kg>` | fuel of every tank (fuel burn) |
 | `extpwr 0\|1` | EXT PWR switch in the cockpit (generic aircraft: `gpu_on`) |
+| `brakepress 0\|1` | brake accumulator empty / full |
+| `reload` | set the aircraft up again (e.g. after adding a profile) |
 | `cmd <name>` | run an X-Plane command, e.g. `cmd chocks_toggle`, `cmd start` |
 | `status`, `help` | show values / commands |
+
+Option `--dir FOLDER` gives the dev host a plugin folder (settings,
+`profiles/`, `exports/`), e.g. to try a profile.
 
 `ui/tools/fake_plugin.py` is a pure-Python stand-in for the handshake only.
 
