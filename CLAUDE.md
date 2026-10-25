@@ -12,12 +12,24 @@ protocol, milestones and open points).
 - Milestones M0–M3 done (see SPEC section 17): generic adapter, loading
   engine, turnaround state machine, SimBrief, limits, loadsheet, ground
   services, X-Plane commands/datarefs, Simple + Standard view.
-- **Nothing has run inside X-Plane yet.** All X-Plane and ToLiss dataref
-  names are unverified (SPEC 8.1, 9.2, 9.3, open points O-1…O-8).
-  `docs/TESTPLAN.md` is the checklist for the first sessions with the sim.
-- Next: test session (TESTPLAN parts 1–5 with a Laminar aircraft, part 6
-  read-only on the ToLiss), then M4 (ToLiss adapter + A319/A346 profiles,
-  dataref probe, profile export), M5, M6 (Windows/macOS, CI, release).
+- First sim session done (2026-10-25, results in `docs/TESTPLAN.md`):
+  generic adapter verified with the Laminar A330 (loading, X-Plane 12
+  native chocks/GPU, arrival/departure rules); ToLiss A319/A346 interface
+  verified (SPEC 9.2, dumps in `docs/toliss/`).
+- Next: M4 (ToLiss adapter + A319/A346 profiles, dataref probe, profile
+  export), M5, M6 (Windows/macOS, CI, release). Not yet tested in the sim:
+  UI window against X-Plane (part 2), SimBrief, pause, engine start.
+
+## Working with the simulator
+
+- X-Plane 12: `~/.local/share/Steam/steamapps/common/X-Plane 12`; start via
+  `steam steam://rungameid/2014780`.
+- X-Plane Web API on `localhost:8086/api/v3`: read/write datarefs, run
+  commands, `POST /flight` starts a flight (e.g. A330 at EDDH ramp "06",
+  engines off). The plugin protocol is on port 52525 (only answers while a
+  flight runs, not in the main menu).
+- A new plugin build needs an X-Plane restart (`sim/operation/quit`, then
+  start again); `install_linux.sh` unlinks the old `.xpl` first.
 
 ## Layout
 
