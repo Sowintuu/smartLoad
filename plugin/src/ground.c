@@ -73,6 +73,9 @@ static void apply(sl_ground *g, sl_ground_kind kind, int on)
 
     item->pending = -1;
     item->timer = 0.0;
+    if (kind == SL_GROUND_CHOCKS) {
+        g->chocks_wait_brake = 0;
+    }
     if (item->on == on) {
         return;
     }
@@ -114,6 +117,7 @@ void sl_ground_reset(sl_ground *g, sl_state state, const sl_phase *phase)
     g->last_brake = phase->parking_brake;
     g->last_beacon = phase->beacon;
     g->last_ext_pwr = -1;
+    g->chocks_wait_brake = 0;
     g->changed = 1;
     if (state == SL_STATE_IDLE && g->opt.session_start) {
         g->items[SL_GROUND_CHOCKS].on = 1;
@@ -226,9 +230,23 @@ int sl_ground_step(sl_ground *g, double dt, const sl_ground_inputs *in)
             continue;
         }
         item->timer -= dt < 0.0 ? item->timer : dt;
-        if (item->timer <= 0.0) {
-            apply(g, (sl_ground_kind)k, item->pending);
+        if (item->timer > 0.0) {
+            continue;
         }
+        if (k == SL_GROUND_CHOCKS && item->pending == 0 && ph->on_ground
+            && !ph->brake_holds) {
+            /* Without chocks the aircraft would roll (e.g. cold & dark
+             * with an empty brake accumulator). */
+            item->timer = 0.0;
+            if (!g->chocks_wait_brake) {
+                g->chocks_wait_brake = 1;
+                emit(g, SL_LOG_WARN, "CHOCKS_WAIT_BRAKE",
+                     "Chocks stay until the parking brake holds "
+                     "(set it, check brake pressure)");
+            }
+            continue;
+        }
+        apply(g, (sl_ground_kind)k, item->pending);
     }
 
     if (g->deboard_timer >= 0.0) {

@@ -58,6 +58,7 @@ static void print_help(void)
           "  pause 0|1     simulator pause\n"
           "  fuel <kg>     set the fuel of every tank (fuel burn)\n"
           "  extpwr 0|1    EXT PWR switch in the cockpit (generic: gpu_on)\n"
+          "  brakepress 0|1 brake accumulator empty / full\n"
           "  cmd <name>    run an X-Plane command, e.g. cmd chocks_toggle\n"
           "  arrive        on ground, stopped, brake set, engines and\n"
           "                beacon off\n"
@@ -138,6 +139,11 @@ static void run_command(sl_sim_mock *mock, sl_app *app, char *line)
     if (strcmp(cmd, "extpwr") == 0 && n == 2) {
         sl_sim_mock_set(mock, "sim/cockpit/electrical/gpu_on", 0,
                         (float)value);
+    } else if (strcmp(cmd, "brakepress") == 0 && n == 2) {
+        sl_sim_mock_set(mock,
+                        "sim/cockpit2/hydraulics/indicators/"
+                        "brake_accumulator_pressure_ratio",
+                        0, (float)value);
     } else if (strcmp(cmd, "engines") == 0 && n == 2) {
         set_engines(mock, (float)value);
     } else if (strcmp(cmd, "gs") == 0 && n == 2) {

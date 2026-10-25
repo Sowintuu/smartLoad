@@ -301,6 +301,10 @@ sl_sim_io sl_sim_mock_init(sl_sim_mock *mock)
     define_value(mock, "sim/flightmodel/position/groundspeed", 0.0f);
     define_array(mock, "sim/flightmodel/engine/ENGN_running", 16, NULL, 0);
     define_value(mock, "sim/flightmodel/controls/parkbrake", 1.0f);
+    define_value(mock, "sim/aircraft/gear/acf_park_brake_trap", 1.0f);
+    define_value(mock,
+                 "sim/cockpit2/hydraulics/indicators/"
+                 "brake_accumulator_pressure_ratio", 1.0f);
     define_value(mock, "sim/cockpit2/switches/beacon_on", 0.0f);
     /* Ground services: EXT PWR contactor, native chocks and GPU */
     define_value(mock, "sim/cockpit/electrical/gpu_on", 0.0f);

@@ -42,8 +42,8 @@ static int has_event(const event_log *log, const char *code)
     return 0;
 }
 
-static const sl_phase k_parked = {1, 0.0, 0, 1, 0};
-static const sl_phase k_flying = {0, 120.0, 1, 0, 1};
+static const sl_phase k_parked = {1, 0.0, 0, 1, 0, 1};
+static const sl_phase k_flying = {0, 120.0, 1, 0, 1, 0};
 
 static void make_turn(sl_turn *t, event_log *log)
 {

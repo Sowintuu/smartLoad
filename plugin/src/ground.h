@@ -46,6 +46,7 @@ typedef struct sl_ground {
     int last_brake;
     int last_beacon;
     int last_ext_pwr;       /* -1 unknown */
+    int chocks_wait_brake;  /* chocks removal waits for the parking brake */
     int changed;            /* items changed; caller writes, then clears */
     sl_rng rng;
     sl_event_cb on_event;

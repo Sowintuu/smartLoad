@@ -37,7 +37,7 @@ static int count(const events *ev, const char *code)
     return n;
 }
 
-static const sl_phase k_parked = {1, 0.0, 0, 1, 0};
+static const sl_phase k_parked = {1, 0.0, 0, 1, 0, 1};
 
 static void make_ground(sl_ground *g, events *ev, sl_state state)
 {
@@ -126,14 +126,45 @@ static void test_departure_rules(void)
 
     /* Brake released, then set again -> chocks off after 10-30 s. */
     in.phase.parking_brake = 0;
+    in.phase.brake_holds = 0;
     run(&g, &in, 60.0);
     CHECK(g.items[SL_GROUND_CHOCKS].on);
     in.phase.parking_brake = 1;
+    in.phase.brake_holds = 1;
     run(&g, &in, 9.0);
     CHECK(g.items[SL_GROUND_CHOCKS].on);
     run(&g, &in, 22.0);
     CHECK(!g.items[SL_GROUND_CHOCKS].on);
     CHECK(count(&ev, "CHOCKS_OFF") == 1);
+}
+
+/* A parking brake without pressure does not hold: the chocks stay. */
+static void test_chocks_wait_for_brake(void)
+{
+    sl_ground g;
+    events ev;
+    sl_ground_inputs in;
+
+    make_ground(&g, &ev, SL_STATE_IDLE);
+    in = inputs(SL_STATE_LOADED, k_parked, 1);
+    in.phase.parking_brake = 0;
+    in.phase.brake_holds = 0;
+    run(&g, &in, 1.0);
+    in.phase.parking_brake = 1; /* set, but the accumulator is empty */
+    run(&g, &in, 60.0);
+    CHECK(g.items[SL_GROUND_CHOCKS].on && g.chocks_wait_brake);
+    CHECK(count(&ev, "CHOCKS_WAIT_BRAKE") == 1);
+
+    in.phase.brake_holds = 1; /* pressure: removed at once */
+    run(&g, &in, 0.1);
+    CHECK(!g.items[SL_GROUND_CHOCKS].on && !g.chocks_wait_brake);
+    CHECK(count(&ev, "CHOCKS_OFF") == 1);
+
+    /* Manual removal does not wait. */
+    sl_ground_set(&g, SL_GROUND_CHOCKS, 1);
+    in.phase.brake_holds = 0;
+    sl_ground_set(&g, SL_GROUND_CHOCKS, 0);
+    CHECK(!g.items[SL_GROUND_CHOCKS].on);
 }
 
 static void test_beacon_and_ready(void)
@@ -178,7 +209,7 @@ static void test_arrival(void)
 {
     sl_ground g;
     events ev;
-    sl_phase flying = {0, 100.0, 1, 0, 1};
+    sl_phase flying = {0, 100.0, 1, 0, 1, 0};
     sl_ground_inputs in;
     int result;
 
@@ -230,6 +261,7 @@ void test_ground(void)
 {
     test_session_and_manual();
     test_departure_rules();
+    test_chocks_wait_for_brake();
     test_beacon_and_ready();
     test_arrival();
 }

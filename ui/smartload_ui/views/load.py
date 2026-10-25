@@ -443,6 +443,8 @@ class LoadView(QWidget):
                 text = texts[3] + "..."
             else:
                 text = texts[0] if on else texts[1]
+            if kind == "chocks" and ground.get("chocks_wait_brake"):
+                text = "Chocks stay: parking brake does not hold"
             hidden = state and not visible.get(f"{kind}_visible", True)
             label.setToolTip("Not shown in this aircraft" if hidden else "")
             label.setText(text)

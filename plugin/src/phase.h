@@ -16,6 +16,8 @@ typedef struct sl_phase {
     int engines_running;  /* at least one engine running */
     int parking_brake;    /* set */
     int beacon;           /* on */
+    int brake_holds;      /* parking brake set and able to hold the
+                             aircraft (hydraulic brakes: pressure) */
 } sl_phase;
 
 #endif /* SL_PHASE_H */

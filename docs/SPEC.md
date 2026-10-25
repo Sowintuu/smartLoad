@@ -495,6 +495,7 @@ start at once, boarding at 10 min, everything done after about 22 min.
 | On ground | `sim/flightmodel/failures/onground_any` |
 | Ground speed | `sim/flightmodel/position/groundspeed` (m/s) |
 | Parking brake | `sim/flightmodel/controls/parkbrake` (> 0.5 = set; `sim/cockpit2/controls/parking_brake_ratio` is marked replaced in X-Plane 12.4) |
+| Parking brake holds | set, and for hydraulic parking brakes (`sim/aircraft/gear/acf_park_brake_trap` > 0) `sim/cockpit2/hydraulics/indicators/brake_accumulator_pressure_ratio` ≥ 0.5 (cold & dark Laminar A330: 0, with hydraulics: 1) |
 | Engines running | `sim/flightmodel/engine/ENGN_running[]` |
 | Beacon | `sim/cockpit2/switches/beacon_on` |
 
@@ -548,6 +549,13 @@ always active on the ground.
   **Disconnect GPU** buttons while they are in place (Simple view and
   above). The same actions are available as menu entries and commands
   (`smartLoad/chocks_toggle`, `smartLoad/gpu_toggle`).
+- **Brake must hold:** automatic chocks removal (brake and beacon rule)
+  waits while the parking brake does not hold the aircraft (8.1, e.g. cold
+  & dark with an empty brake accumulator – the first sim session showed the
+  A330 rolling off the gate). The state shows `chocks_wait_brake`, the
+  warning event `CHOCKS_WAIT_BRAKE` is sent once, and the UI shows "Chocks
+  stay: parking brake does not hold". The chocks come off as soon as the
+  brake holds. Manual removal does not wait.
 - Chocks are never removed while the aircraft is in `ARRIVED`/`UNLOADING`
   within the arrival debounce, to avoid placing and removing them at once.
 
@@ -884,10 +892,11 @@ After `hello` the plugin sends `welcome`, `options`, `aircraft` and `state`.
               "exceeded": ["MZFW"] },
   "ground": { "chocks": true, "chocks_pending": null, "gpu": false,
               "gpu_pending": "on", "ext_pwr": false,
+              "chocks_wait_brake": false,
               "departure_armed": false, "ready_for_departure": false,
               "deboard_in_s": 45 },
   "phase": { "on_ground": true, "groundspeed_kt": 0, "engines_running": false,
-             "parking_brake": true, "beacon": false }
+             "parking_brake": true, "brake_holds": true, "beacon": false }
 }
 ```
 
@@ -903,6 +912,7 @@ Event codes (M1): `LOADING_STARTED`, `LOADING_COMPLETE`, `LOADING_ABORTED`,
 `CARGO_UNLOADED`, `FUELLING_COMPLETE`, `DEFUELLING_COMPLETE`, `OP_BLOCKED`,
 `DEPARTED`, `ARRIVED`, `LIMIT_SEATS`, `LIMIT_FUEL`, `LIMIT_HOLD`,
 `LIMIT_MZFW`, `LIMIT_MTOW`, `LIMIT_MLW`, `CHOCKS_ON`, `CHOCKS_OFF`,
+`CHOCKS_WAIT_BRAKE`,
 `GPU_CONNECTED`, `GPU_DISCONNECTED`, `GROUND_REMOVED`,
 `READY_FOR_DEPARTURE`, `COMMAND_FAILED`.
 

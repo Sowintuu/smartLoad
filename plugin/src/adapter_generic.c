@@ -22,6 +22,9 @@
 #define XP_TANKS 9
 #define XP_ENGINES 16
 #define XP_GEAR 10
+/* Brake accumulator ratio from which a hydraulic parking brake holds
+ * (cold & dark Laminar A330: 0, with hydraulics: 1). */
+#define BRAKE_PRESSURE_MIN 0.5f
 /* Tanks closer than this to the centre line count as centre tanks. */
 #define CENTER_TANK_X_M 0.5
 
@@ -38,6 +41,8 @@ typedef struct generic_refs {
     sl_dataref groundspeed;
     sl_dataref engn_running;
     sl_dataref parking_brake;
+    sl_dataref brake_trap;   /* hydraulic parking brake valve, 0 = none */
+    sl_dataref brake_accu;   /* brake accumulator pressure ratio */
     sl_dataref beacon;
     sl_dataref gpu_on;
     sl_dataref is_chocked;
@@ -135,6 +140,10 @@ static int generic_init(sl_adapter *ad, sl_layout *layout)
     r->groundspeed = find(sim, "sim/flightmodel/position/groundspeed", 1);
     r->engn_running = find(sim, "sim/flightmodel/engine/ENGN_running", 1);
     r->parking_brake = find(sim, "sim/flightmodel/controls/parkbrake", 1);
+    r->brake_trap = find(sim, "sim/aircraft/gear/acf_park_brake_trap", 0);
+    r->brake_accu = find(
+        sim, "sim/cockpit2/hydraulics/indicators/"
+             "brake_accumulator_pressure_ratio", 0);
     r->beacon = find(sim, "sim/cockpit2/switches/beacon_on", 1);
     r->gpu_on = find(sim, "sim/cockpit/electrical/gpu_on", 0);
     r->is_chocked = find(sim, "sim/flightmodel2/gear/is_chocked", 0);
@@ -209,6 +218,11 @@ static void generic_read_phase(sl_adapter *ad, sl_phase *phase)
     phase->on_ground = sim->get_i(sim->ctx, r->on_ground) != 0;
     phase->groundspeed_ms = sim->get_f(sim->ctx, r->groundspeed);
     phase->parking_brake = sim->get_f(sim->ctx, r->parking_brake) > 0.5f;
+    phase->brake_holds =
+        phase->parking_brake
+        && (r->brake_trap == NULL || r->brake_accu == NULL
+            || sim->get_i(sim->ctx, r->brake_trap) == 0
+            || sim->get_f(sim->ctx, r->brake_accu) >= BRAKE_PRESSURE_MIN);
     phase->beacon = sim->get_i(sim->ctx, r->beacon) != 0;
     if (engines <= 0 || engines > XP_ENGINES) {
         engines = XP_ENGINES;

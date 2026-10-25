@@ -274,3 +274,28 @@ def test_ground_services_turnaround(qapp, devhost, tmp_settings):
                  "Deboarding started"):
         assert text in log
     window.close()
+
+
+@requires_devhost
+def test_chocks_wait_for_brake_pressure(qapp, devhost, tmp_settings):
+    window = make_window(devhost.port, detail_level="standard")
+    view = window.view
+    assert wait_until(lambda: window.options_view.isEnabled())
+    set_factor(view, 0)
+    view.ready_button.click()
+    assert wait_until(lambda: ground(view).get("departure_armed"))
+
+    # Parking brake set again, but the accumulator is empty.
+    devhost.command("brakepress 0")
+    devhost.command("brake 0")
+    assert wait_until(lambda: not view.state["phase"]["parking_brake"])
+    devhost.command("brake 1")
+    assert wait_until(lambda: ground(view).get("chocks_wait_brake"))
+    assert view.chocks_label.text() == \
+        "Chocks stay: parking brake does not hold"
+    assert ground(view)["chocks"]
+
+    devhost.command("brakepress 1")
+    assert wait_until(lambda: not ground(view).get("chocks"))
+    assert view.chocks_label.text() == "No chocks"
+    window.close()

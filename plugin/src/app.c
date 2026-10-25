@@ -431,6 +431,7 @@ static cJSON *ground_json(const sl_app *app)
     } else {
         cJSON_AddNullToObject(o, "ext_pwr");
     }
+    cJSON_AddBoolToObject(o, "chocks_wait_brake", g->chocks_wait_brake);
     cJSON_AddBoolToObject(o, "departure_armed",
                           sl_ground_departure_armed(g, app->turn.state));
     cJSON_AddBoolToObject(o, "ready_for_departure", g->ready);
@@ -503,6 +504,7 @@ static cJSON *state_payload(const sl_app *app)
         round(app->phase.groundspeed_ms / SL_KT_TO_MS * 10.0) / 10.0);
     cJSON_AddBoolToObject(ph, "engines_running", app->phase.engines_running);
     cJSON_AddBoolToObject(ph, "parking_brake", app->phase.parking_brake);
+    cJSON_AddBoolToObject(ph, "brake_holds", app->phase.brake_holds);
     cJSON_AddBoolToObject(ph, "beacon", app->phase.beacon);
     return p;
 }
