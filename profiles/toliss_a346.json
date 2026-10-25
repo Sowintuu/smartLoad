@@ -35,7 +35,8 @@
     { "id": "L4", "type": "pax", "index": 6 },
     { "id": "R4", "type": "pax", "index": 7 },
     { "id": "FWD cargo", "type": "cargo", "index": 0 },
-    { "id": "AFT cargo", "type": "cargo", "index": 1 }
+    { "id": "AFT cargo", "type": "cargo", "index": 1 },
+    { "id": "BULK cargo", "type": "cargo", "index": 2 }
   ],
   "holds": [
     { "id": "FWD", "name": "Forward hold", "max_kg": 30482, "door": "FWD cargo", "type": "uld" },

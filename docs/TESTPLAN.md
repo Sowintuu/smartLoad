@@ -59846,3 +59846,12 @@ d| 4.x | ❌→✅ Generic GPU: the A330 resets `sim/cockpit/electrical/gpu_on` 
 | ext. change | ✅ ToLiss A319, 10× boarding, `NoPax` set to 80 via the Web API (as the ISCS would): `EXTERNAL_CHANGE` "(+3120 kg): loading paused", NoPax stays 80, resume boards the rest. ❌→✅ the take-over also re-read the holds (bags lost); now only the changed values are taken over. |
 | CG | ✅ `cg_mac_pct` follows boarding ("front first" moves it forward: 30.1 → 26.1 %). |
 | deboard | ✅ L1 + cargo doors open, pax wait for the door, L1 closes after the last passenger. Note: holds are unloaded mostly after the passengers (engine sequencing). |
+
+### Session 4 – 2026-10-25 night, M5/M5b
+
+| # | Result |
+|---|---|
+| A346 doors | ✅ 8 pax doors taken over; L1 + L2 (index 0 and 2) open for boarding: 300 pax in ~11 sim min (one door: ~80). The A346 has a third cargo door mode (bulk door, index 2), now in the profile. |
+| A346 ULD | ✅ two ULD loaders: ~1000 kg/min freight. |
+| generic doors | ✅ Laminar A330 with a temporary test profile: `sim/cockpit2/switches/door_open[i]` / `door_open_ratio[i]` open/close as configured (which physical door each index is was not checked; index 11 is open at a gate start). |
+| stations | ✅ A330, test profile: zones → stations 0-2 (front first 90/100/10 pax = 7560/8400/840 kg), holds → 3/4 (5500 kg each); `m_fixed` = sum, no false external-change alarm. |
