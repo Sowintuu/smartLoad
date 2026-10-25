@@ -37,6 +37,10 @@ typedef struct toliss_refs {
     sl_dataref ext_power;
     sl_dataref ext_power_b;
     sl_dataref elec_ohp;
+    sl_dataref pax_door_mode;    /* 0 close, 1 auto, 2 open */
+    sl_dataref cargo_door_mode;
+    sl_dataref pax_door;         /* open ratio per door */
+    sl_dataref cargo_door;
     sl_simcmd apply;
     double apply_interval_s;
     int ext_pwr_index;
@@ -65,6 +69,10 @@ static const char *const k_datarefs[] = {
     "AirbusFBW/EnableExternalPower",
     "AirbusFBW/EnableExternalPowerB",
     "AirbusFBW/ElecOHPArray",
+    "AirbusFBW/PaxDoorModeArray",
+    "AirbusFBW/CargoDoorModeArray",
+    "AirbusFBW/PaxDoorArray",
+    "AirbusFBW/CargoDoorArray",
     NULL
 };
 
@@ -107,6 +115,10 @@ static int toliss_init(sl_adapter *ad, sl_layout *layout)
     r->ext_power = find(sim, "AirbusFBW/EnableExternalPower", 0);
     r->ext_power_b = find(sim, "AirbusFBW/EnableExternalPowerB", 0);
     r->elec_ohp = find(sim, "AirbusFBW/ElecOHPArray", 0);
+    r->pax_door_mode = find(sim, "AirbusFBW/PaxDoorModeArray", 0);
+    r->cargo_door_mode = find(sim, "AirbusFBW/CargoDoorModeArray", 0);
+    r->pax_door = find(sim, "AirbusFBW/PaxDoorArray", 0);
+    r->cargo_door = find(sim, "AirbusFBW/CargoDoorArray", 0);
     r->apply = sim->find_command(sim->ctx, "AirbusFBW/SetWeightAndCG");
     if (r->apply == NULL) {
         SL_ERROR("toliss: command AirbusFBW/SetWeightAndCG not found");
@@ -127,6 +139,20 @@ static int toliss_init(sl_adapter *ad, sl_layout *layout)
     layout->n_holds = 2;
     strcpy(layout->holds[0].name, "Forward hold");
     strcpy(layout->holds[1].name, "Aft hold");
+    /* ToLiss door numbers: pax L1, R1, L2, R2, ...; cargo FWD, AFT. The
+     * profile lists all doors of a model. */
+    memset(layout->doors, 0, sizeof(layout->doors));
+    layout->n_doors = 3;
+    strcpy(layout->doors[0].name, "L1");
+    layout->doors[0].type = SL_DOOR_PAX;
+    layout->doors[0].default_used = 1;
+    strcpy(layout->doors[1].name, "FWD cargo");
+    layout->doors[1].type = SL_DOOR_CARGO;
+    strcpy(layout->doors[2].name, "AFT cargo");
+    layout->doors[2].type = SL_DOOR_CARGO;
+    layout->doors[2].index = 1;
+    layout->holds[0].door = 2;
+    layout->holds[1].door = 3;
 
     /* ToLiss keeps crew and catering in m_fixed: part of the DOW. */
     r->generic->read_load(r->generic, layout, fuel, &fixed);
@@ -291,6 +317,36 @@ static int toliss_set_gpu(sl_adapter *ad, int on)
     return 0;
 }
 
+static int toliss_set_door(sl_adapter *ad, const sl_door *door, int open)
+{
+    const sl_sim_io *sim = ad->sim;
+    toliss_refs *r = ad->priv;
+    sl_dataref mode = door->type == SL_DOOR_PAX ? r->pax_door_mode
+                                                : r->cargo_door_mode;
+    /* OPEN / CLOSE, never AUTO: smartLoad controls the doors. */
+    int value = open ? 2 : 0;
+
+    if (mode == NULL) {
+        return -1;
+    }
+    sim->set_vi(sim->ctx, mode, &value, door->index, 1);
+    return 0;
+}
+
+static double toliss_door_open(sl_adapter *ad, const sl_door *door)
+{
+    const sl_sim_io *sim = ad->sim;
+    toliss_refs *r = ad->priv;
+    sl_dataref ref = door->type == SL_DOOR_PAX ? r->pax_door : r->cargo_door;
+    float ratio = 0.0f;
+
+    if (ref == NULL
+        || sim->get_vf(sim->ctx, ref, &ratio, door->index, 1) != 1) {
+        return -1.0;
+    }
+    return ratio;
+}
+
 static int toliss_ext_pwr_switch(sl_adapter *ad)
 {
     const sl_sim_io *sim = ad->sim;
@@ -360,6 +416,8 @@ sl_adapter *sl_adapter_toliss(const sl_sim_io *sim, const sl_profile *profile)
     g_adapter.set_gpu = toliss_set_gpu;
     g_adapter.chocks_state = toliss_chocks_state;
     g_adapter.ext_pwr_switch = toliss_ext_pwr_switch;
+    g_adapter.set_door = toliss_set_door;
+    g_adapter.door_open = toliss_door_open;
     g_adapter.datarefs = k_datarefs;
     g_adapter.commands = k_commands;
     g_adapter.base = g_refs.generic;

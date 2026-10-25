@@ -40,6 +40,7 @@ typedef struct sl_turn {
     sl_state state;
     sl_turn_options opt;
     sl_engine engine;
+    sl_engine_inputs doors;  /* door fields, set by sl_turn_set_doors() */
     sl_loadsheet sheet;
     int has_sheet;
     int sheet_pending;   /* stored, applied when possible */
@@ -96,5 +97,8 @@ int sl_turn_target_exceeded(const sl_turn *t);
 int sl_turn_paused(const sl_turn *t);
 
 const char *sl_state_name(sl_state state);
+
+/* Door state for the next ticks (only the door fields of in are used). */
+void sl_turn_set_doors(sl_turn *t, const sl_engine_inputs *in);
 
 #endif /* SL_TURN_H */

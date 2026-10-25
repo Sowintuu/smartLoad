@@ -7,6 +7,7 @@
 
 #include "adapter.h"
 #include "cJSON.h"
+#include "doors.h"
 #include "ground.h"
 #include "log.h"
 #include "net.h"
@@ -31,6 +32,8 @@
 #define SL_MAX_INFO_JSON 4096
 /* Delay before chocks written by smartLoad are read back from the sim. */
 #define CHOCKS_SYNC_S 2.0
+/* A door counts as open from this ratio on. */
+#define DOOR_OPEN_RATIO 0.9
 
 typedef struct sl_app_client {
     int id;        /* 0 = slot unused */
@@ -52,6 +55,7 @@ struct sl_app {
     sl_turn turn;
     sl_ground ground;
     sl_phase phase;
+    sl_doors doors;
     int ext_pwr;  /* EXT PWR switch: -1 unknown */
     double setup_in;        /* > 0: setup pending (sl_app_aircraft_loaded) */
     double chocks_sync_in;  /* s until chocks are read back from the sim */
@@ -180,6 +184,16 @@ static cJSON *welcome_payload(const sl_app *app)
     return p;
 }
 
+/* XP12 payload station (0-based) or null. */
+static void add_station(cJSON *obj, int station_plus_1)
+{
+    if (station_plus_1 > 0) {
+        cJSON_AddNumberToObject(obj, "station", station_plus_1 - 1);
+    } else {
+        cJSON_AddNullToObject(obj, "station");
+    }
+}
+
 static cJSON *aircraft_payload(const sl_app *app)
 {
     const sl_layout *l = &app->layout;
@@ -222,6 +236,7 @@ static cJSON *aircraft_payload(const sl_app *app)
         } else {
             cJSON_AddNullToObject(z, "seats");
         }
+        add_station(z, l->zones[i].station);
         cJSON_AddItemToArray(list, z);
     }
     list = cJSON_AddArrayToObject(p, "holds");
@@ -229,8 +244,29 @@ static cJSON *aircraft_payload(const sl_app *app)
         cJSON *h = cJSON_CreateObject();
         cJSON_AddStringToObject(h, "name", l->holds[i].name);
         add_kg_or_null(h, "max_kg", l->holds[i].max_kg);
+        add_station(h, l->holds[i].station);
+        if (l->holds[i].door > 0) {
+            cJSON_AddStringToObject(h, "door",
+                                    l->doors[l->holds[i].door - 1].name);
+        } else {
+            cJSON_AddNullToObject(h, "door");
+        }
         cJSON_AddItemToArray(list, h);
     }
+    list = cJSON_AddArrayToObject(p, "doors");
+    for (i = 0; i < l->n_doors; i++) {
+        cJSON *d = cJSON_CreateObject();
+        cJSON_AddStringToObject(d, "name", l->doors[i].name);
+        cJSON_AddStringToObject(d, "type", l->doors[i].type == SL_DOOR_PAX
+                                               ? "pax"
+                                               : "cargo");
+        cJSON_AddBoolToObject(d, "default", l->doors[i].default_used);
+        cJSON_AddItemToArray(list, d);
+    }
+    cJSON_AddBoolToObject(caps, "doors_controlled",
+                          app->adapter != NULL
+                              && app->adapter->set_door != NULL
+                              && l->n_doors > 0);
     list = cJSON_AddArrayToObject(p, "tanks");
     for (i = 0; i < l->n_tanks; i++) {
         cJSON *t = cJSON_CreateObject();
@@ -281,6 +317,10 @@ static cJSON *load_json(const sl_load *load, const sl_layout *l)
     return o;
 }
 
+static const char *const k_distribution_names[] = {
+    "even", "front", "rear", "random", "manual"
+};
+
 static cJSON *loadsheet_json(const sl_app *app, const sl_loadsheet *s)
 {
     cJSON *o = cJSON_CreateObject();
@@ -296,6 +336,34 @@ static cJSON *loadsheet_json(const sl_app *app, const sl_loadsheet *s)
     add_kg(bags, "weight_kg", s->bag_weight_kg);
     add_kg(o, "cargo_kg", s->cargo_kg);
     add_kg(o, "block_fuel_kg", s->block_fuel_kg);
+    cJSON_AddStringToObject(o, "distribution",
+                            k_distribution_names[s->distribution]);
+    if (s->distribution == SL_DIST_MANUAL) {
+        cJSON *arr = cJSON_AddArrayToObject(o, "pax_zones");
+        int i;
+        for (i = 0; i < app->layout.n_zones; i++) {
+            cJSON_AddItemToArray(arr, cJSON_CreateNumber(s->zone_pax[i]));
+        }
+    }
+    if (s->manual_holds) {
+        cJSON *arr = cJSON_AddArrayToObject(o, "hold_cargo_kg");
+        int i;
+        for (i = 0; i < app->layout.n_holds; i++) {
+            cJSON_AddItemToArray(
+                arr, cJSON_CreateNumber(round(s->hold_cargo_kg[i] * 10.0)
+                                        / 10.0));
+        }
+    }
+    if (s->door_mask != 0) {
+        cJSON *arr = cJSON_AddArrayToObject(o, "doors");
+        int i;
+        for (i = 0; i < app->layout.n_doors; i++) {
+            if (s->door_mask & (1u << i)) {
+                cJSON_AddItemToArray(
+                    arr, cJSON_CreateString(app->layout.doors[i].name));
+            }
+        }
+    }
     fuel = cJSON_AddObjectToObject(o, "fuel");
     add_kg_or_null(fuel, "taxi_kg", s->taxi_fuel_kg);
     add_kg_or_null(fuel, "trip_kg", s->trip_fuel_kg);
@@ -459,6 +527,30 @@ static cJSON *ground_json(const sl_app *app)
     return o;
 }
 
+/* [{name, open (0..1 or null), wanted}] */
+static cJSON *doors_json(const sl_app *app)
+{
+    cJSON *list = cJSON_CreateArray();
+    int i;
+
+    for (i = 0; i < app->layout.n_doors; i++) {
+        const sl_door *d = &app->layout.doors[i];
+        cJSON *o = cJSON_CreateObject();
+        double ratio = app->adapter != NULL && app->adapter->door_open != NULL
+                           ? app->adapter->door_open(app->adapter, d)
+                           : -1.0;
+        cJSON_AddStringToObject(o, "name", d->name);
+        if (ratio >= 0.0) {
+            cJSON_AddNumberToObject(o, "open", round(ratio * 100.0) / 100.0);
+        } else {
+            cJSON_AddNullToObject(o, "open");
+        }
+        cJSON_AddBoolToObject(o, "wanted", app->doors.want[i]);
+        cJSON_AddItemToArray(list, o);
+    }
+    return list;
+}
+
 static cJSON *state_payload(const sl_app *app)
 {
     const sl_turn *t = &app->turn;
@@ -511,6 +603,7 @@ static cJSON *state_payload(const sl_app *app)
                           limits_json(&lim, sl_turn_target_exceeded(t)));
 
     cJSON_AddItemToObject(p, "ground", ground_json(app));
+    cJSON_AddItemToObject(p, "doors", doors_json(app));
     ph = cJSON_AddObjectToObject(p, "phase");
     cJSON_AddBoolToObject(ph, "on_ground", app->phase.on_ground);
     cJSON_AddNumberToObject(
@@ -632,6 +725,9 @@ static void sync_chocks(sl_app *app, double dt)
     }
 }
 
+static int doors_controlled(const sl_app *app);
+static void write_doors(sl_app *app, unsigned changed);
+
 static void setup_aircraft(sl_app *app)
 {
     double fuel[SL_MAX_TANKS] = {0};
@@ -705,6 +801,11 @@ static void setup_aircraft(sl_app *app)
     }
     sl_ground_reset(&app->ground, app->turn.state, &app->phase);
     write_ground(app);
+    sl_doors_init(&app->doors, (unsigned long long)time(NULL) + 2);
+    if (parked && doors_controlled(app)) {
+        /* smartLoad takes over all doors (ToLiss: no AUTO mode). */
+        write_doors(app, (1u << app->layout.n_doors) - 1u);
+    }
     app->ext_pwr = app->adapter->ext_pwr_switch(app->adapter);
 }
 
@@ -773,6 +874,123 @@ static void opt_string(const cJSON *obj, const char *key, char *out,
     if (cJSON_IsString(item)) {
         snprintf(out, size, "%s", item->valuestring);
     }
+}
+
+/* Array of n numbers in [lo, hi] (whole numbers if whole). */
+static int number_array(const cJSON *arr, const char *key, int n, double lo,
+                        double hi, int whole, double *out, char *err,
+                        size_t err_size)
+{
+    const cJSON *it;
+    int i = 0;
+
+    if (!cJSON_IsArray(arr) || cJSON_GetArraySize(arr) != n) {
+        snprintf(err, err_size, "'%s' must be an array of %d numbers", key,
+                 n);
+        return -1;
+    }
+    cJSON_ArrayForEach(it, arr) {
+        if (!cJSON_IsNumber(it) || it->valuedouble < lo
+            || it->valuedouble > hi
+            || (whole && it->valuedouble != floor(it->valuedouble))) {
+            snprintf(err, err_size, "'%s' has an invalid value", key);
+            return -1;
+        }
+        out[i++] = it->valuedouble;
+    }
+    return 0;
+}
+
+/* distribution, pax_zones, hold_cargo_kg and doors (docs/SPEC.md, 11.5). */
+static int parse_distribution(const sl_app *app, const cJSON *p,
+                              sl_loadsheet *s, char *err, size_t err_size)
+{
+    const sl_layout *l = &app->layout;
+    const cJSON *dist = cJSON_GetObjectItemCaseSensitive(p, "distribution");
+    const cJSON *zones = cJSON_GetObjectItemCaseSensitive(p, "pax_zones");
+    const cJSON *holds = cJSON_GetObjectItemCaseSensitive(p, "hold_cargo_kg");
+    const cJSON *doors = cJSON_GetObjectItemCaseSensitive(p, "doors");
+    double values[SL_MAX_PARTS];
+    double sum = 0.0;
+    int i;
+
+    s->distribution = SL_DIST_EVEN;
+    if (cJSON_IsString(dist)) {
+        int found = 0;
+        for (i = 0; i <= SL_DIST_MANUAL; i++) {
+            if (strcmp(dist->valuestring, k_distribution_names[i]) == 0) {
+                s->distribution = (sl_distribution)i;
+                found = 1;
+            }
+        }
+        if (!found) {
+            snprintf(err, err_size, "'distribution' must be even, front, "
+                                    "rear, random or manual");
+            return -1;
+        }
+    } else if (dist != NULL && !cJSON_IsNull(dist)) {
+        snprintf(err, err_size, "'distribution' must be a string");
+        return -1;
+    }
+    if (zones != NULL && !cJSON_IsNull(zones)) {
+        if (number_array(zones, "pax_zones", l->n_zones, 0, SL_MAX_PAX, 1,
+                         values, err, err_size) != 0) {
+            return -1;
+        }
+        for (i = 0; i < l->n_zones; i++) {
+            s->zone_pax[i] = (int)values[i];
+            sum += values[i];
+        }
+        if ((int)sum != s->pax) {
+            snprintf(err, err_size, "'pax_zones' must add up to 'pax'");
+            return -1;
+        }
+        s->distribution = SL_DIST_MANUAL;
+    } else if (s->distribution == SL_DIST_MANUAL) {
+        snprintf(err, err_size, "'manual' distribution needs 'pax_zones'");
+        return -1;
+    }
+    if (holds != NULL && !cJSON_IsNull(holds)) {
+        if (number_array(holds, "hold_cargo_kg", l->n_holds, 0,
+                         SL_MAX_CARGO_KG, 0, values, err, err_size) != 0) {
+            return -1;
+        }
+        sum = 0.0;
+        for (i = 0; i < l->n_holds; i++) {
+            s->hold_cargo_kg[i] = values[i];
+            sum += values[i];
+        }
+        if (cJSON_GetObjectItemCaseSensitive(p, "cargo_kg") == NULL) {
+            s->cargo_kg = sum;
+        } else if (fabs(sum - s->cargo_kg) > 0.5) {
+            snprintf(err, err_size,
+                     "'hold_cargo_kg' must add up to 'cargo_kg'");
+            return -1;
+        }
+        s->manual_holds = 1;
+    }
+    if (doors != NULL && !cJSON_IsNull(doors)) {
+        const cJSON *it;
+        if (!cJSON_IsArray(doors)) {
+            snprintf(err, err_size, "'doors' must be an array of door names");
+            return -1;
+        }
+        cJSON_ArrayForEach(it, doors) {
+            int found = 0;
+            for (i = 0; i < l->n_doors && cJSON_IsString(it); i++) {
+                if (l->doors[i].type == SL_DOOR_PAX
+                    && strcmp(l->doors[i].name, it->valuestring) == 0) {
+                    s->door_mask |= 1u << i;
+                    found = 1;
+                }
+            }
+            if (!found) {
+                snprintf(err, err_size, "'doors': unknown passenger door");
+                return -1;
+            }
+        }
+    }
+    return 0;
 }
 
 static int parse_loadsheet(const sl_app *app, const cJSON *p,
@@ -852,6 +1070,10 @@ static int parse_loadsheet(const sl_app *app, const cJSON *p,
     }
     s->max_pax = (int)max_pax;
     s->pax = (int)pax;
+    s->seed = (unsigned long long)time(NULL);
+    if (parse_distribution(app, p, s, err, err_size) != 0) {
+        return -1;
+    }
     s->bags = bag_count >= 0.0
                   ? (int)bag_count
                   : (int)floor(pax * app->cfg.bags_per_pax + 0.5);
@@ -1311,6 +1533,166 @@ static void update_ground(sl_app *app, double dt, int paused)
     write_ground(app);
 }
 
+/* ---- doors (docs/SPEC.md, 7.9) ------------------------------------------ */
+
+static int doors_controlled(const sl_app *app)
+{
+    return app->layout.n_doors > 0 && app->adapter->set_door != NULL;
+}
+
+/* Pax doors to use: the loadsheet's choice, else the default doors, else
+ * the first pax door. */
+static unsigned pax_doors_used(const sl_app *app)
+{
+    const sl_layout *l = &app->layout;
+    unsigned mask = 0;
+    int i;
+
+    if (app->turn.has_sheet && app->turn.sheet.door_mask != 0) {
+        return app->turn.sheet.door_mask;
+    }
+    for (i = 0; i < l->n_doors; i++) {
+        if (l->doors[i].type == SL_DOOR_PAX && l->doors[i].default_used) {
+            mask |= 1u << i;
+        }
+    }
+    for (i = 0; i < l->n_doors && mask == 0; i++) {
+        if (l->doors[i].type == SL_DOOR_PAX) {
+            mask = 1u << i;
+        }
+    }
+    return mask;
+}
+
+static int op_pending(const sl_op *op)
+{
+    return op->direction != 0
+           && (op->status == SL_OP_WAITING || op->status == SL_OP_SETUP
+               || op->status == SL_OP_RUNNING);
+}
+
+/* Cargo doors of the holds whose load changes (all if one has none). */
+static unsigned cargo_doors_needed(const sl_app *app)
+{
+    const sl_engine *e = &app->turn.engine;
+    const sl_layout *l = &app->layout;
+    unsigned mask = 0;
+    int all = 0;
+    int i;
+
+    for (i = 0; i < l->n_holds; i++) {
+        if (e->current.bags[i] == e->target.bags[i]
+            && fabs(e->current.cargo_kg[i] - e->target.cargo_kg[i]) < 0.5) {
+            continue;
+        }
+        if (l->holds[i].door > 0) {
+            mask |= 1u << (l->holds[i].door - 1);
+        } else {
+            all = 1;
+        }
+    }
+    for (i = 0; i < l->n_doors && all; i++) {
+        if (l->doors[i].type == SL_DOOR_CARGO) {
+            mask |= 1u << i;
+        }
+    }
+    return mask;
+}
+
+static unsigned doors_needed(const sl_app *app)
+{
+    const sl_engine *e = &app->turn.engine;
+    unsigned mask = 0;
+
+    if (op_pending(&e->ops[SL_OP_PAX])) {
+        mask |= pax_doors_used(app);
+    }
+    if (op_pending(&e->ops[SL_OP_CARGO])) {
+        mask |= cargo_doors_needed(app);
+    }
+    return mask;
+}
+
+static void write_doors(sl_app *app, unsigned changed)
+{
+    int i;
+
+    for (i = 0; i < app->layout.n_doors; i++) {
+        if (changed & (1u << i)) {
+            app->adapter->set_door(app->adapter, &app->layout.doors[i],
+                                   app->doors.want[i]);
+        }
+    }
+}
+
+/* Open doors among mask: speed factor (pax doors) and "all closed". */
+static double open_doors(sl_app *app, unsigned mask, int unloading,
+                         int *all_closed)
+{
+    const sl_engine_options *o = &app->turn.engine.opt;
+    double mean = unloading ? 0.5 * (o->deboard_rate_min + o->deboard_rate_max)
+                            : 0.5 * (o->board_rate_min + o->board_rate_max);
+    double factor = 0.0;
+    int i;
+
+    *all_closed = mask != 0;
+    for (i = 0; i < app->layout.n_doors; i++) {
+        const sl_door *d = &app->layout.doors[i];
+        double rate = unloading ? d->deboard_rate : d->board_rate;
+        double ratio;
+        if (!(mask & (1u << i))) {
+            continue;
+        }
+        ratio = app->adapter->door_open != NULL
+                    ? app->adapter->door_open(app->adapter, d)
+                    : -1.0;
+        /* Unknown counts as open: no gating without a door state. */
+        if (ratio < 0.0 || ratio >= DOOR_OPEN_RATIO) {
+            *all_closed = 0;
+            factor += rate > 0.0 && mean > 0.0 ? rate / mean : 1.0;
+        }
+    }
+    return factor;
+}
+
+/* Door state for the engine, before the loading step. */
+static void read_doors(sl_app *app)
+{
+    const sl_engine *e = &app->turn.engine;
+    sl_engine_inputs in;
+
+    memset(&in, 0, sizeof(in));
+    if (app->layout.n_doors > 0) {
+        in.pax_door_factor =
+            open_doors(app, pax_doors_used(app),
+                       e->ops[SL_OP_PAX].direction < 0,
+                       &in.pax_doors_closed);
+        open_doors(app, cargo_doors_needed(app), 0, &in.cargo_doors_closed);
+        if (!doors_controlled(app)) {
+            in.pax_doors_closed = 0;
+            in.cargo_doors_closed = 0;
+        }
+    }
+    sl_turn_set_doors(&app->turn, &in);
+}
+
+/* Doors to open or close after the loading step. */
+static void update_doors(sl_app *app, double dt, int paused)
+{
+    unsigned changed;
+
+    if (!doors_controlled(app)) {
+        return;
+    }
+    if (app->turn.state == SL_STATE_DEPARTED) {
+        changed = sl_doors_close_all(&app->doors, &app->layout);
+    } else {
+        changed = sl_doors_step(&app->doors, &app->layout, doors_needed(app),
+                                ground_dt(app, dt, paused));
+    }
+    write_doors(app, changed);
+}
+
 static void update_sim(sl_app *app, double dt)
 {
     double fuel[SL_MAX_TANKS] = {0};
@@ -1325,8 +1707,10 @@ static void update_sim(sl_app *app, double dt)
     app->adapter->read_phase(app->adapter, &app->phase);
     app->adapter->read_load(app->adapter, &app->layout, fuel, &payload);
     sl_turn_sync_fuel(&app->turn, fuel);
+    read_doors(app);
     sl_turn_tick(&app->turn, dt, &app->phase, paused);
     update_ground(app, dt, paused);
+    update_doors(app, dt, paused);
     if (app->turn.engine.load_changed) {
         write_load(app);
     }

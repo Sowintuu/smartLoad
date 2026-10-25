@@ -365,11 +365,12 @@ Model:
   A346: business + economy zones). Without a profile: one zone covering the
   whole cabin.
 - Passengers are distributed over the zones according to a distribution mode:
-  *even*, *front first*, *rear first*, *random* (default *even* with random
-  variation) or *manual* per zone (Expert).
-- Boarding uses one or more **doors** (profile; default: L1 only). Each door
-  has a flow rate in pax/min. Defaults: boarding 12–18 pax/min per door,
-  deboarding 18–25 pax/min per door.
+  *even* (by seats, default), *front first*, *rear first* (fill zones in
+  order), *random* (by seats ± 25 % per zone, seeded per loadsheet) or
+  *manual* per zone (Expert, `pax_zones`). Never above a zone's seats.
+- Boarding uses one or more **doors** (7.9; default: the profile's default
+  doors). Each door has a flow rate in pax/min. Defaults: boarding 12–18
+  pax/min per door, deboarding 18–25 pax/min per door.
 - Flow is not constant: the engine uses a seeded random process (bursts and
   gaps, Poisson-like arrivals) with a slow start (priority boarding), steady
   main flow and a tail of late passengers.
@@ -485,6 +486,34 @@ Example (A319, 150 pax, 120 bags, 1 t freight, 7.8 t fuel): fuel and cargo
 start at once, boarding at 10 min, everything done after about 22 min.
 
 ---
+
+### 7.9 Doors (M5)
+
+Layout doors come from the profile (`doors[]`: `id`, `type` pax/cargo,
+`index` = the adapter's door number, optional `boarding_rate` /
+`deboarding_rate` in pax/min, `default`); holds name their cargo door
+(`holds[].door`). The ToLiss adapter without profile knows L1 and the two
+cargo doors. ToLiss door numbers: pax L1, R1, L2, R2, L3, … (verified on
+the A319), cargo FWD, AFT; modes 0 close, 1 auto, 2 open.
+
+- **Choice:** the loadsheet's `doors` (pax door names), else the doors with
+  `default` (A319: L1, A346: L1 + L2), else the first pax door.
+- **Speed:** boarding/deboarding speed is the sum over the open doors in
+  use (door rate / default mean rate, 1 without a rate).
+- **Control** (decision 2026-10-25, "take over all doors"): when an
+  aircraft with controllable doors loads parked, smartLoad closes all
+  doors (ToLiss: no AUTO mode any more). A door opens while an operation
+  that needs it is pending (pax op: the doors in use; cargo op: the doors of
+  the holds whose load changes, all cargo doors if a hold has none) and
+  closes 1–3 min (pax) / 0.5–2 min (cargo) after it is no longer needed, in
+  simulated time. All doors close when the aircraft departs.
+- **Gating:** an operation in setup or running waits ("blocked: door
+  closed") while all of its doors are known to be closed, e.g. when the
+  user closes a door; smartLoad does not reopen it. Doors without a known
+  state do not block.
+- Generic aircraft: doors only from a profile, using
+  `sim/cockpit2/switches/door_open[index]` and
+  `sim/flightmodel2/misc/door_open_ratio[index]` (to verify).
 
 ## 8. Ground services: chocks and GPU
 
@@ -1017,8 +1046,13 @@ the options), `cargo_kg` (freight without bags, 0–200000, default 0),
 as in 7.6), `flight` and `plan` (free objects up to 4 KiB, echoed back in the
 state for display and the loadsheet).
 
-Planned for the Expert view (M5): `pax_zones`, `holds` (manual
-distribution), `distribution` mode, `options.no_show_pct`.
+M5 fields (optional): `distribution` (`even|front|rear|random|manual`),
+`pax_zones` (pax per zone, must add up to `pax`; sets `manual`),
+`hold_cargo_kg` (freight per hold, must add up to `cargo_kg` or sets it),
+`doors` (pax door names to use). The loadsheet in the state echoes them.
+`aircraft` lists `doors` (`{name, type, default}`), holds with `door` and
+`station`, zones with `station`, and `capabilities.doors_controlled`;
+`state` has `doors` (`[{name, open: 0..1|null, wanted}]`).
 
 ### 11.6 Versioning
 

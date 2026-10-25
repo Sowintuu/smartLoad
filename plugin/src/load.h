@@ -11,6 +11,7 @@
 
 #define SL_MAX_ZONES 8
 #define SL_MAX_HOLDS 8
+#define SL_MAX_DOORS 16
 #define SL_MAX_TANKS 9  /* X-Plane has 9 fuel tank slots */
 #define SL_NAME_LEN 32
 /* Largest of SL_MAX_ZONES and SL_MAX_HOLDS. */
@@ -18,13 +19,31 @@
 
 typedef struct sl_zone {
     char name[SL_NAME_LEN];
-    int seats;  /* 0 = unknown */
+    int seats;    /* 0 = unknown */
+    int station;  /* XP12 payload station + 1, 0 = none */
 } sl_zone;
 
 typedef struct sl_hold {
     char name[SL_NAME_LEN];
     double max_kg;  /* 0 = unknown */
+    /* + 1 so that a zeroed layout means "none": */
+    int station;    /* XP12 payload station + 1, 0 = none */
+    int door;       /* cargo door (layout index) + 1, 0 = none */
 } sl_hold;
+
+typedef enum sl_door_type {
+    SL_DOOR_PAX = 0,
+    SL_DOOR_CARGO
+} sl_door_type;
+
+typedef struct sl_door {
+    char name[SL_NAME_LEN];   /* e.g. "L1", "FWD cargo" */
+    sl_door_type type;
+    int index;                /* adapter-specific door number */
+    double board_rate;        /* pax/min (pax doors), 0 = default */
+    double deboard_rate;
+    int default_used;         /* pax doors used without a choice */
+} sl_door;
 
 typedef struct sl_tank {
     char name[SL_NAME_LEN];
@@ -40,6 +59,8 @@ typedef struct sl_layout {
     sl_hold holds[SL_MAX_HOLDS];
     int n_tanks;
     sl_tank tanks[SL_MAX_TANKS];
+    int n_doors;               /* 0 = doors not known / not controlled */
+    sl_door doors[SL_MAX_DOORS];
     double oew_kg;   /* operating empty weight, 0 = unknown */
     double mtow_kg;  /* 0 = unknown */
     double mzfw_kg;  /* 0 = unknown */
@@ -53,8 +74,23 @@ typedef struct sl_load {
     double fuel_kg[SL_MAX_TANKS];   /* indexed like layout.tanks */
 } sl_load;
 
+/* How passengers are spread over the zones (docs/SPEC.md, 7.2). */
+typedef enum sl_distribution {
+    SL_DIST_EVEN = 0,  /* by seats */
+    SL_DIST_FRONT,     /* front zones first */
+    SL_DIST_REAR,      /* rear zones first */
+    SL_DIST_RANDOM,    /* by seats with random variation */
+    SL_DIST_MANUAL     /* zone_pax */
+} sl_distribution;
+
 typedef struct sl_loadsheet {
     int pax;
+    sl_distribution distribution;
+    int zone_pax[SL_MAX_ZONES];          /* SL_DIST_MANUAL */
+    int manual_holds;                    /* hold_cargo_kg given */
+    double hold_cargo_kg[SL_MAX_HOLDS];  /* freight per hold */
+    unsigned door_mask;   /* pax doors to use (layout bits), 0 = default */
+    unsigned long long seed;             /* SL_DIST_RANDOM */
     double pax_weight_kg;
     int bags;
     double bag_weight_kg;

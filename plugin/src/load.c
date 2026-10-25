@@ -5,6 +5,8 @@
  */
 #include "load.h"
 
+#include "rng.h"
+
 #include <string.h>
 
 #if SL_MAX_ZONES > SL_MAX_PARTS || SL_MAX_HOLDS > SL_MAX_PARTS
@@ -223,6 +225,84 @@ void sl_load_distribute_fuel(double fuel, const sl_layout *layout,
     }
 }
 
+/* Moves passengers above a zone's seats to zones with free seats. */
+static void clamp_to_seats(const sl_layout *layout, int *pax)
+{
+    int excess = 0;
+    int i;
+
+    for (i = 0; i < layout->n_zones; i++) {
+        int seats = layout->zones[i].seats;
+        if (seats > 0 && pax[i] > seats) {
+            excess += pax[i] - seats;
+            pax[i] = seats;
+        }
+    }
+    for (i = 0; i < layout->n_zones && excess > 0; i++) {
+        int seats = layout->zones[i].seats;
+        int room = seats > 0 ? seats - pax[i] : excess;
+        int moved = room < excess ? room : excess;
+        pax[i] += moved;
+        excess -= moved;
+    }
+}
+
+/* Fills the zones one after the other (front first or rear first). */
+static void fill_in_order(const sl_layout *layout, int pax, int rear,
+                          int *out)
+{
+    int k;
+
+    for (k = 0; k < layout->n_zones && pax > 0; k++) {
+        int i = rear ? layout->n_zones - 1 - k : k;
+        int seats = layout->zones[i].seats;
+        int take = seats > 0 && seats < pax ? seats : pax;
+        out[i] = take;
+        pax -= take;
+    }
+}
+
+static void distribute_pax(const sl_loadsheet *sheet, const sl_layout *layout,
+                           int pax, int *out)
+{
+    double weights[SL_MAX_PARTS];
+    sl_rng rng;
+    int i;
+
+    for (i = 0; i < layout->n_zones; i++) {
+        weights[i] = layout->zones[i].seats;
+        out[i] = 0;
+    }
+    switch (sheet->distribution) {
+    case SL_DIST_MANUAL:
+        for (i = 0; i < layout->n_zones; i++) {
+            out[i] = sheet->zone_pax[i];
+        }
+        return;
+    case SL_DIST_FRONT:
+    case SL_DIST_REAR:
+        if (sl_layout_seats(layout) > 0) {
+            fill_in_order(layout, pax, sheet->distribution == SL_DIST_REAR,
+                          out);
+            return;
+        }
+        break;
+    case SL_DIST_RANDOM:
+        /* Real bookings are uneven: +-25 % per zone. */
+        sl_rng_seed(&rng, sheet->seed);
+        for (i = 0; i < layout->n_zones; i++) {
+            weights[i] = (weights[i] > 0.0 ? weights[i] : 1.0)
+                         * sl_rng_range(&rng, 0.75, 1.25);
+        }
+        break;
+    case SL_DIST_EVEN:
+    default:
+        break;
+    }
+    sl_split_int(pax, weights, layout->n_zones, out);
+    clamp_to_seats(layout, out);
+}
+
 int sl_load_distribute(const sl_loadsheet *sheet, const sl_layout *layout,
                        sl_load *target)
 {
@@ -240,10 +320,15 @@ int sl_load_distribute(const sl_loadsheet *sheet, const sl_layout *layout,
         pax = seats;
         warnings |= SL_DIST_PAX_CLAMPED;
     }
+    distribute_pax(sheet, layout, pax, target->pax);
     for (i = 0; i < layout->n_zones; i++) {
-        weights[i] = layout->zones[i].seats;
+        int zone_seats = layout->zones[i].seats;
+        if (zone_seats > 0 && target->pax[i] > zone_seats) {
+            /* only possible with manual counts */
+            target->pax[i] = zone_seats;
+            warnings |= SL_DIST_PAX_CLAMPED;
+        }
     }
-    sl_split_int(pax, weights, layout->n_zones, target->pax);
 
     for (i = 0; i < layout->n_holds; i++) {
         weights[i] = layout->holds[i].max_kg;
@@ -257,7 +342,9 @@ int sl_load_distribute(const sl_loadsheet *sheet, const sl_layout *layout,
         for (i = 0; i < layout->n_holds; i++) {
             double share = sum > 0.0 ? weights[i] / sum
                                      : 1.0 / layout->n_holds;
-            target->cargo_kg[i] = sheet->cargo_kg * share;
+            target->cargo_kg[i] = sheet->manual_holds
+                                      ? sheet->hold_cargo_kg[i]
+                                      : sheet->cargo_kg * share;
         }
     }
     for (i = 0; i < layout->n_holds; i++) {

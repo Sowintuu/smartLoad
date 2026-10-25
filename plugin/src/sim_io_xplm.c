@@ -143,6 +143,16 @@ static int xp_dataref_info(void *ctx, sl_dataref ref, int *writable)
     return ref != NULL ? (int)XPLMGetDataRefTypes(ref) : 0;
 }
 
+static void xp_set_vi(void *ctx, sl_dataref ref, const int *values,
+                      int offset, int count)
+{
+    (void)ctx;
+    if (ref != NULL) {
+        /* The SDK takes a non-const pointer but does not modify it. */
+        XPLMSetDatavi(ref, (int *)values, offset, count);
+    }
+}
+
 static sl_simcmd xp_find_command(void *ctx, const char *name)
 {
     (void)ctx;
@@ -188,6 +198,7 @@ sl_sim_io sl_sim_xplm_init(void)
     io.get_vf = xp_get_vf;
     io.get_vi = xp_get_vi;
     io.set_vf = xp_set_vf;
+    io.set_vi = xp_set_vi;
     io.dataref_info = xp_dataref_info;
     io.find_command = xp_find_command;
     io.command_once = xp_command_once;

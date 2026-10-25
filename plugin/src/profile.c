@@ -217,6 +217,77 @@ static void parse_weights(parse_ctx *ctx, sl_profile *p, const cJSON *w)
     }
 }
 
+/* Optional XP12 payload station (0-8); returned + 1, 0 = none. */
+static int get_station(parse_ctx *ctx, const cJSON *obj, const char *field)
+{
+    double station = -1.0;
+
+    if (get_num(ctx, obj, "station", field, 0, 8, &station)) {
+        return (int)station + 1;
+    }
+    return 0;
+}
+
+static void parse_doors(parse_ctx *ctx, sl_profile *p, const cJSON *doors)
+{
+    const cJSON *it;
+
+    cJSON_ArrayForEach(it, doors) {
+        sl_door *d;
+        char type[16] = "";
+        double index = -1.0;
+        if (p->n_doors >= SL_MAX_DOORS || !cJSON_IsObject(it)) {
+            field_error(ctx, "doors", "up to 16 objects");
+            break;
+        }
+        d = &p->doors[p->n_doors++];
+        if (!get_str(ctx, it, "id", "doors.id", d->name, sizeof(d->name))
+            || d->name[0] == '\0') {
+            field_error(ctx, "doors.id", "required");
+        }
+        get_str(ctx, it, "type", "doors.type", type, sizeof(type));
+        if (strcmp(type, "pax") == 0) {
+            d->type = SL_DOOR_PAX;
+        } else if (strcmp(type, "cargo") == 0) {
+            d->type = SL_DOOR_CARGO;
+        } else {
+            field_error(ctx, "doors.type", "must be \"pax\" or \"cargo\"");
+        }
+        if (!get_num(ctx, it, "index", "doors.index", 0, 63, &index)) {
+            field_error(ctx, "doors.index", "required");
+        }
+        d->index = (int)index;
+        get_num(ctx, it, "boarding_rate", "doors.boarding_rate", 1, 60,
+                &d->board_rate);
+        get_num(ctx, it, "deboarding_rate", "doors.deboarding_rate", 1, 60,
+                &d->deboard_rate);
+        d->default_used = cJSON_IsTrue(
+            cJSON_GetObjectItemCaseSensitive(it, "default"));
+    }
+}
+
+/* holds[].door names a cargo door; stored as layout door index + 1. */
+static void resolve_hold_doors(parse_ctx *ctx, sl_profile *p)
+{
+    int i;
+    int j;
+
+    for (i = 0; i < p->n_holds; i++) {
+        if (p->hold_door[i][0] == '\0') {
+            continue;
+        }
+        for (j = 0; j < p->n_doors; j++) {
+            if (strcmp(p->doors[j].name, p->hold_door[i]) == 0
+                && p->doors[j].type == SL_DOOR_CARGO) {
+                p->holds[i].door = j + 1;
+            }
+        }
+        if (p->holds[i].door == 0) {
+            field_error(ctx, "holds.door", "no cargo door with this id");
+        }
+    }
+}
+
 static void parse_zones(parse_ctx *ctx, sl_profile *p, const cJSON *zones)
 {
     const cJSON *it;
@@ -238,6 +309,7 @@ static void parse_zones(parse_ctx *ctx, sl_profile *p, const cJSON *zones)
             field_error(ctx, "cabin.zones.seats", "required");
         }
         z->seats = (int)seats;
+        z->station = get_station(ctx, it, "cabin.zones.station");
     }
 }
 
@@ -257,6 +329,9 @@ static void parse_holds(parse_ctx *ctx, sl_profile *p, const cJSON *holds)
             get_str(ctx, it, "id", "holds.id", h->name, sizeof(h->name));
         }
         get_num(ctx, it, "max_kg", "holds.max_kg", 0, 200000, &h->max_kg);
+        h->station = get_station(ctx, it, "holds.station");
+        get_str(ctx, it, "door", "holds.door", p->hold_door[p->n_holds - 1],
+                sizeof(p->hold_door[0]));
     }
 }
 
@@ -377,7 +452,9 @@ int sl_profile_parse(sl_profile *p, const cJSON *json, const char *source)
         parse_zones(&ctx, p,
                     get_typed(&ctx, obj, "zones", "cabin.zones", 1));
     }
+    parse_doors(&ctx, p, get_typed(&ctx, json, "doors", "doors", 1));
     parse_holds(&ctx, p, get_typed(&ctx, json, "holds", "holds", 1));
+    resolve_hold_doors(&ctx, p);
     if ((obj = get_typed(&ctx, json, "fuel", "fuel", 0)) != NULL) {
         parse_fuel(&ctx, p, obj);
     }
@@ -389,7 +466,7 @@ int sl_profile_parse(sl_profile *p, const cJSON *json, const char *source)
             p->ext_pwr_index = (int)index;
         }
     }
-    /* Other sections (doors, mac, ground) follow in later milestones. */
+    /* "mac" and "ground" are not used yet. */
     return ctx.errors;
 }
 
@@ -623,6 +700,10 @@ void sl_profile_apply(const sl_profile *p, sl_layout *layout)
     if (p->n_holds > 0) {
         layout->n_holds = p->n_holds;
         memcpy(layout->holds, p->holds, sizeof(p->holds));
+    }
+    if (p->n_doors > 0) {
+        layout->n_doors = p->n_doors;
+        memcpy(layout->doors, p->doors, sizeof(p->doors));
     }
     for (i = 0; i < layout->n_tanks; i++) {
         for (j = 0; j < p->n_tanks; j++) {

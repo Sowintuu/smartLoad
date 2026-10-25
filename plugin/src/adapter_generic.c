@@ -22,6 +22,7 @@
 #define XP_TANKS 9
 #define XP_ENGINES 16
 #define XP_GEAR 10
+#define XP_DOORS 20
 /* Brake accumulator ratio from which a hydraulic parking brake holds
  * (cold & dark Laminar A330: 0, with hydraulics: 1). */
 #define BRAKE_PRESSURE_MIN 0.5f
@@ -47,6 +48,8 @@ typedef struct generic_refs {
     sl_dataref gpu_on;
     sl_dataref is_chocked;
     sl_dataref gpu_volts;
+    sl_dataref door_switch;  /* door_open[]: profile doors only */
+    sl_dataref door_ratio;
     sl_simcmd chocks_on;
     sl_simcmd chocks_off;
     sl_simcmd gpu_request;  /* toggles the request */
@@ -77,6 +80,8 @@ static const char *const k_datarefs[] = {
     "sim/cockpit/electrical/gpu_on",
     "sim/flightmodel2/gear/is_chocked",
     "sim/cockpit2/electrical/GPU_generator_volts",
+    "sim/cockpit2/switches/door_open",
+    "sim/flightmodel2/misc/door_open_ratio",
     NULL
 };
 
@@ -179,6 +184,8 @@ static int generic_init(sl_adapter *ad, sl_layout *layout)
     r->is_chocked = find(sim, "sim/flightmodel2/gear/is_chocked", 0);
     r->gpu_volts =
         find(sim, "sim/cockpit2/electrical/GPU_generator_volts", 0);
+    r->door_switch = find(sim, "sim/cockpit2/switches/door_open", 0);
+    r->door_ratio = find(sim, "sim/flightmodel2/misc/door_open_ratio", 0);
     r->chocks_on = find_cmd(sim, "sim/flight_controls/install_chocks");
     r->chocks_off = find_cmd(sim, "sim/flight_controls/remove_chocks");
     r->gpu_request = find_cmd(sim, "sim/ground_ops/toggle_gpu_request");
@@ -362,6 +369,34 @@ static int generic_set_gpu(sl_adapter *ad, int on)
     return 0;
 }
 
+/* X-Plane's door switches; the profile gives the door numbers. */
+static int generic_set_door(sl_adapter *ad, const sl_door *door, int open)
+{
+    const sl_sim_io *sim = ad->sim;
+    generic_refs *r = ad->priv;
+    int value = open != 0;
+
+    if (r->door_switch == NULL || door->index >= XP_DOORS) {
+        return -1;
+    }
+    sim->set_vi(sim->ctx, r->door_switch, &value, door->index, 1);
+    return 0;
+}
+
+static double generic_door_open(sl_adapter *ad, const sl_door *door)
+{
+    const sl_sim_io *sim = ad->sim;
+    generic_refs *r = ad->priv;
+    float ratio = 0.0f;
+
+    if (r->door_ratio == NULL || door->index >= XP_DOORS
+        || sim->get_vf(sim->ctx, r->door_ratio, &ratio, door->index, 1)
+               != 1) {
+        return -1.0;
+    }
+    return ratio;
+}
+
 static int generic_ext_pwr_switch(sl_adapter *ad)
 {
     const sl_sim_io *sim = ad->sim;
@@ -386,6 +421,8 @@ sl_adapter *sl_adapter_generic(const sl_sim_io *sim)
     g_adapter.set_chocks = generic_set_chocks;
     g_adapter.set_gpu = generic_set_gpu;
     g_adapter.chocks_state = generic_chocks_state;
+    g_adapter.set_door = generic_set_door;
+    g_adapter.door_open = generic_door_open;
     g_adapter.datarefs = k_datarefs;
     g_adapter.commands = k_commands;
     g_adapter.base = NULL;

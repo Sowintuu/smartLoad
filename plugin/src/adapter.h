@@ -42,6 +42,10 @@ struct sl_adapter {
     /* Chocks as the aircraft shows them (also placed from outside
      * smartLoad): 1 on, 0 off, -1 unknown. */
     int (*chocks_state)(sl_adapter *ad);
+    /* Doors of the layout: open/close (0 = done, -1 = not supported) and
+     * how far open (0..1, -1 = unknown). May be NULL. */
+    int (*set_door)(sl_adapter *ad, const sl_door *door, int open);
+    double (*door_open)(sl_adapter *ad, const sl_door *door);
     /* EXT PWR switch in the cockpit: 1 on, 0 off, -1 unknown. */
     int (*ext_pwr_switch)(sl_adapter *ad);
     /* Names the adapter uses (NULL-terminated), for the dataref probe;

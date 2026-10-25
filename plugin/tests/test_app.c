@@ -572,6 +572,10 @@ static sl_sim_io make_toliss(sl_sim_mock *mock)
     sl_sim_mock_define(mock, "AirbusFBW/Chocks", 1);
     sl_sim_mock_define(mock, "AirbusFBW/EnableExternalPower", 1);
     sl_sim_mock_define(mock, "AirbusFBW/ElecOHPArray", 16);
+    sl_sim_mock_define(mock, "AirbusFBW/PaxDoorModeArray", 8);
+    sl_sim_mock_define(mock, "AirbusFBW/CargoDoorModeArray", 4);
+    sl_sim_mock_define(mock, "AirbusFBW/PaxDoorArray", 16);
+    sl_sim_mock_define(mock, "AirbusFBW/CargoDoorArray", 4);
     sl_sim_mock_define_command(mock, SET_WEIGHT_CMD);
     sl_sim_mock_set(mock, "sim/flightmodel/weight/m_fixed", 0, 11500.0f);
     return sim;
@@ -665,6 +669,98 @@ static void test_toliss(void)
     sl_app_destroy(app);
 }
 
+#define PAX_MODE "AirbusFBW/PaxDoorModeArray"
+#define CARGO_MODE "AirbusFBW/CargoDoorModeArray"
+
+static int op_blocked_by(const cJSON *state, const char *op, const char *why)
+{
+    const cJSON *b = cJSON_GetObjectItemCaseSensitive(
+        cJSON_GetObjectItemCaseSensitive(
+            cJSON_GetObjectItemCaseSensitive(payload(state), "ops"), op),
+        "blocked");
+    return cJSON_IsString(b) && strstr(b->valuestring, why) != NULL;
+}
+
+static void test_doors_and_distribution(void)
+{
+    sl_sim_mock mock;
+    sl_sim_io sim = make_toliss(&mock);
+    sl_config cfg;
+    sl_app *app;
+    test_client c;
+    cJSON *msg;
+    sl_status st;
+
+    sl_config_defaults(&cfg);
+    cfg.port = 0;
+    /* ToLiss AUTO mode: doors open at the gate */
+    sl_sim_mock_set(&mock, PAX_MODE, 0, 1.0f);
+    sl_sim_mock_set(&mock, "AirbusFBW/PaxDoorArray", 0, 1.0f);
+    app = sl_app_create(&cfg, &sim, NULL);
+    /* Taken over: everything closed. */
+    CHECK(sl_sim_mock_get(&mock, PAX_MODE, 0) == 0.0f);
+    CHECK(sl_sim_mock_get(&mock, CARGO_MODE, 1) == 0.0f);
+    CHECK(sl_sim_mock_get(&mock, "AirbusFBW/PaxDoorArray", 0) == 0.0f);
+
+    connect_and_greet(&c, app);
+    /* Invalid door / zone values */
+    CHECK(error_code_is(request(&c, app,
+                                "{\"type\":\"set_loadsheet\",\"id\":1,"
+                                "\"payload\":{\"pax\":10,\"block_fuel_kg\":"
+                                "4500,\"doors\":[\"L9\"]}}\n"),
+                        "bad_value"));
+    CHECK(error_code_is(request(&c, app,
+                                "{\"type\":\"set_loadsheet\",\"id\":2,"
+                                "\"payload\":{\"pax\":10,\"block_fuel_kg\":"
+                                "4500,\"pax_zones\":[3,4]}}\n"),
+                        "bad_value"));
+    /* Manual zones and holds */
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_loadsheet\",\"id\":3,\"payload\":"
+                         "{\"pax\":100,\"pax_zones\":[20,80],\"bags\":"
+                         "{\"count\":0},\"hold_cargo_kg\":[300,0],"
+                         "\"block_fuel_kg\":4500,\"doors\":[\"L1\"]}}\n")));
+    msg = get_state(&c, app);
+    CHECK(num_at(msg, "target.pax") == 100.0);
+    CHECK(num_at(msg, "target.cargo_kg") == 300.0);
+    CHECK(strcmp(payload_str(msg, "state"), "PLANNED") == 0);
+    cJSON_Delete(msg);
+
+    /* Start: L1 and the forward cargo door open, the aft one stays shut */
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_time_factor\",\"id\":4,"
+                         "\"payload\":{\"factor\":10}}\n")));
+    CHECK(is_ack(request(&c, app, "{\"type\":\"start\",\"id\":5}\n")));
+    tick(app, &mock, 1.0);
+    CHECK(sl_sim_mock_get(&mock, PAX_MODE, 0) == 2.0f);
+    CHECK(sl_sim_mock_get(&mock, CARGO_MODE, 0) == 2.0f);
+    CHECK(sl_sim_mock_get(&mock, CARGO_MODE, 1) == 0.0f);
+
+    /* The user closes L1 during boarding: boarding waits. */
+    tick(app, &mock, 45.0);
+    sl_app_status(app, &st);
+    CHECK(st.pax_on_board > 0 && st.pax_on_board < 100);
+    sl_sim_mock_set(&mock, "AirbusFBW/PaxDoorArray", 0, 0.0f);
+    tick(app, &mock, 1.0);
+    msg = get_state(&c, app);
+    CHECK(op_blocked_by(msg, "pax", "door closed"));
+    cJSON_Delete(msg);
+    sl_sim_mock_set(&mock, "AirbusFBW/PaxDoorArray", 0, 1.0f);
+    tick(app, &mock, 0.5);
+
+    /* Done: the doors close 1-3 min (sim time) after the work. */
+    CHECK(is_ack(request(&c, app, "{\"type\":\"instant\",\"id\":6}\n")));
+    sl_app_status(app, &st);
+    CHECK(st.state == SL_STATE_LOADED && st.pax_on_board == 100);
+    tick(app, &mock, 1.0);
+    CHECK(sl_sim_mock_get(&mock, PAX_MODE, 0) == 2.0f);
+    tick(app, &mock, 20.0); /* 200 s sim time at 10x */
+    CHECK(sl_sim_mock_get(&mock, PAX_MODE, 0) == 0.0f);
+    CHECK(sl_sim_mock_get(&mock, CARGO_MODE, 0) == 0.0f);
+    close(c.fd);
+    sl_app_destroy(app);
+}
+
 /* The exported skeleton is a valid profile that matches the aircraft. */
 static void test_export(void)
 {
@@ -703,6 +799,7 @@ static void test_export(void)
 void test_app(void)
 {
     test_export();
+    test_doors_and_distribution();
     test_toliss();
     test_deferred_setup();
     test_ground_services();

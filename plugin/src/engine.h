@@ -64,6 +64,12 @@ typedef struct sl_op {
 typedef struct sl_engine_inputs {
     int moving;
     int engines_running;
+    /* Doors (docs/SPEC.md, 7.2): boarding speed of the open pax doors in
+     * use, in default doors (0 = keep the last value); 1 = all doors of
+     * the operation known to be closed. */
+    double pax_door_factor;
+    int pax_doors_closed;
+    int cargo_doors_closed;
 } sl_engine_inputs;
 
 typedef struct sl_engine {
@@ -78,6 +84,7 @@ typedef struct sl_engine {
     int paused;
     int load_changed;     /* set when current changed; caller clears */
     double run_time;      /* s since start, without pauses */
+    double door_factor;   /* boarding speed in default doors */
     double fuel_extra;    /* overfill of this fuelling, kg */
     double fuel_goal[SL_MAX_TANKS]; /* target fuel + overfill per tank */
     double freight_noise; /* rate factor, renewed every minute */

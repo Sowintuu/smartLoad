@@ -5,30 +5,42 @@
   "status": "untested",
   "adapter": "toliss",
   "source": "ToLiss A340-600 V1.5 aircraft and simulation manuals (weights, seats, holds, tanks); fuel rate: typical widebody hydrant refuelling",
-  "match": { "acf_file": "^a340-600.*\\.acf$", "icao": ["A346"] },
-
+  "match": {
+    "acf_file": "^a340-600.*\\.acf$",
+    "icao": [
+      "A346"
+    ]
+  },
   "weights": {
     "mzfw_kg": 245000,
     "mtow_kg": 368000,
     "mlw_kg": 259000,
     "variants": [
-      { "name": "HGW", "min_sim_mtow_kg": 375000,
-        "mzfw_kg": 251000, "mtow_kg": 380000, "mlw_kg": 265000 }
+      { "name": "HGW", "min_sim_mtow_kg": 375000, "mzfw_kg": 251000, "mtow_kg": 380000, "mlw_kg": 265000 }
     ]
   },
-
   "cabin": {
     "zones": [
       { "id": "FWD", "name": "Forward cabin", "seats": 220 },
       { "id": "AFT", "name": "Aft cabin", "seats": 220 }
     ]
   },
-
-  "holds": [
-    { "id": "FWD", "name": "Forward hold", "max_kg": 30482 },
-    { "id": "AFT", "name": "Aft + bulk hold", "max_kg": 26329 }
+  "doors": [
+    { "id": "L1", "type": "pax", "index": 0, "default": true },
+    { "id": "R1", "type": "pax", "index": 1 },
+    { "id": "L2", "type": "pax", "index": 2, "default": true },
+    { "id": "R2", "type": "pax", "index": 3 },
+    { "id": "L3", "type": "pax", "index": 4 },
+    { "id": "R3", "type": "pax", "index": 5 },
+    { "id": "L4", "type": "pax", "index": 6 },
+    { "id": "R4", "type": "pax", "index": 7 },
+    { "id": "FWD cargo", "type": "cargo", "index": 0 },
+    { "id": "AFT cargo", "type": "cargo", "index": 1 }
   ],
-
+  "holds": [
+    { "id": "FWD", "name": "Forward hold", "max_kg": 30482, "door": "FWD cargo" },
+    { "id": "AFT", "name": "Aft + bulk hold", "max_kg": 26329, "door": "AFT cargo" }
+  ],
   "fuel": {
     "rate_kg_min": 1500,
     "tanks": [
@@ -41,8 +53,10 @@
       { "index": 6, "name": "Right outer" },
       { "index": 7, "name": "Trim" }
     ],
-    "sequence": [[1, 2, 3, 4, 5, 6], [0, 7]]
+    "sequence": [
+      [1, 2, 3, 4, 5, 6],
+      [0, 7]
+    ]
   },
-
   "toliss": { "apply_interval_s": 2, "ext_pwr_index": 3 }
 }

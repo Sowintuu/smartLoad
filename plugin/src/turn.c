@@ -484,6 +484,13 @@ static void update_phase(sl_turn *t, double dt, const sl_phase *phase)
     }
 }
 
+void sl_turn_set_doors(sl_turn *t, const sl_engine_inputs *in)
+{
+    t->doors.pax_door_factor = in->pax_door_factor;
+    t->doors.pax_doors_closed = in->pax_doors_closed;
+    t->doors.cargo_doors_closed = in->cargo_doors_closed;
+}
+
 void sl_turn_tick(sl_turn *t, double dt, const sl_phase *phase,
                   int sim_paused)
 {
@@ -494,6 +501,7 @@ void sl_turn_tick(sl_turn *t, double dt, const sl_phase *phase,
         update_phase(t, dt, phase);
     }
 
+    in = t->doors;
     in.moving = !phase->on_ground || phase->groundspeed_ms > MOVING_MS;
     in.engines_running = phase->engines_running;
     if (sim_paused && !t->opt.continue_when_paused) {

@@ -5,26 +5,31 @@
   "status": "untested",
   "adapter": "toliss",
   "source": "ToLiss A319 V1.11 aircraft and simulation manuals (weights, seats, holds, tanks)",
-  "match": { "acf_file": "^a319.*\\.acf$", "icao": ["A319"] },
-
-  "weights": {
-    "mzfw_kg": 58500,
-    "mtow_kg": 70000,
-    "mlw_kg": 62500
+  "match": {
+    "acf_file": "^a319.*\\.acf$",
+    "icao": [
+      "A319"
+    ]
   },
-
+  "weights": { "mzfw_kg": 58500, "mtow_kg": 70000, "mlw_kg": 62500 },
   "cabin": {
     "zones": [
       { "id": "FWD", "name": "Forward cabin", "seats": 72 },
       { "id": "AFT", "name": "Aft cabin", "seats": 73 }
     ]
   },
-
-  "holds": [
-    { "id": "FWD", "name": "Forward hold", "max_kg": 2268 },
-    { "id": "AFT", "name": "Aft hold", "max_kg": 4518 }
+  "doors": [
+    { "id": "L1", "type": "pax", "index": 0, "default": true },
+    { "id": "R1", "type": "pax", "index": 1 },
+    { "id": "L2", "type": "pax", "index": 2 },
+    { "id": "R2", "type": "pax", "index": 3 },
+    { "id": "FWD cargo", "type": "cargo", "index": 0 },
+    { "id": "AFT cargo", "type": "cargo", "index": 1 }
   ],
-
+  "holds": [
+    { "id": "FWD", "name": "Forward hold", "max_kg": 2268, "door": "FWD cargo" },
+    { "id": "AFT", "name": "Aft hold", "max_kg": 4518, "door": "AFT cargo" }
+  ],
   "fuel": {
     "tanks": [
       { "index": 0, "name": "Center" },
@@ -33,8 +38,10 @@
       { "index": 3, "name": "Left outer" },
       { "index": 4, "name": "Right outer" }
     ],
-    "sequence": [[1, 2, 3, 4], [0]]
+    "sequence": [
+      [1, 2, 3, 4],
+      [0]
+    ]
   },
-
   "toliss": { "apply_interval_s": 2, "ext_pwr_index": 3 }
 }

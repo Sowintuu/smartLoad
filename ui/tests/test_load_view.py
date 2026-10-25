@@ -322,7 +322,7 @@ def test_probe_and_export(qapp, devhost, tmp_settings):
     options = window.options_view
     assert wait_until(lambda: options.isEnabled())
     options.probe_button.click()
-    assert wait_until(lambda: "Dataref probe (generic adapter): 21 checked, "
+    assert wait_until(lambda: "Dataref probe (generic adapter): 23 checked, "
                       "0 missing" in window.log_view.toPlainText())
     options.export_button.click()
     exported = devhost.folder / "exports" / "mock.json"

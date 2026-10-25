@@ -58,6 +58,8 @@ typedef struct sl_sim_io {
                   int count);
     void (*set_vf)(void *ctx, sl_dataref ref, const float *values,
                    int offset, int count);
+    void (*set_vi)(void *ctx, sl_dataref ref, const int *values, int offset,
+                   int count);
 
     /* Type bits (SL_TYPE_*) of a dataref; *writable set to 0/1. */
     int (*dataref_info)(void *ctx, sl_dataref ref, int *writable);

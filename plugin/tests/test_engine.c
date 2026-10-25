@@ -133,6 +133,64 @@ static void test_split_and_distribute(void)
     sheet.cargo_kg = 5000.0;
     warn = sl_load_distribute(&sheet, &layout, &target);
     CHECK(warn & SL_DIST_HOLD_OVERLOAD);
+
+    /* Manual freight per hold. */
+    sheet.manual_holds = 1;
+    sheet.hold_cargo_kg[0] = 800.0;
+    sheet.hold_cargo_kg[1] = 100.0;
+    sl_load_distribute(&sheet, &layout, &target);
+    CHECK(target.cargo_kg[0] == 800.0 && target.cargo_kg[1] == 100.0);
+    sheet.manual_holds = 0;
+}
+
+static void test_distribution_modes(void)
+{
+    sl_layout layout;
+    sl_loadsheet sheet;
+    sl_load target;
+    int warn;
+
+    make_layout(&layout);
+    layout.n_zones = 3;
+    layout.zones[0].seats = 20;
+    layout.zones[1].seats = 40;
+    layout.zones[2].seats = 60;
+    make_sheet(&sheet, 50, 0, 0.0, 0.0);
+
+    sl_load_distribute(&sheet, &layout, &target);
+    CHECK(target.pax[0] + target.pax[1] + target.pax[2] == 50);
+    CHECK(target.pax[2] > target.pax[1] && target.pax[1] > target.pax[0]);
+
+    sheet.distribution = SL_DIST_FRONT;
+    sl_load_distribute(&sheet, &layout, &target);
+    CHECK(target.pax[0] == 20 && target.pax[1] == 30 && target.pax[2] == 0);
+
+    sheet.distribution = SL_DIST_REAR;
+    sl_load_distribute(&sheet, &layout, &target);
+    CHECK(target.pax[0] == 0 && target.pax[1] == 0 && target.pax[2] == 50);
+
+    /* Random: same seed, same result; never above the seats. */
+    sheet.distribution = SL_DIST_RANDOM;
+    sheet.pax = 115;
+    sheet.seed = 42;
+    sl_load_distribute(&sheet, &layout, &target);
+    CHECK(target.pax[0] + target.pax[1] + target.pax[2] == 115);
+    CHECK(target.pax[0] <= 20 && target.pax[1] <= 40 && target.pax[2] <= 60);
+    {
+        sl_load again;
+        sl_load_distribute(&sheet, &layout, &again);
+        CHECK(memcmp(again.pax, target.pax, sizeof(again.pax)) == 0);
+    }
+
+    /* Manual: counts as given, above the seats clamped with a warning. */
+    sheet.distribution = SL_DIST_MANUAL;
+    sheet.pax = 70;
+    sheet.zone_pax[0] = 25;
+    sheet.zone_pax[1] = 40;
+    sheet.zone_pax[2] = 5;
+    warn = sl_load_distribute(&sheet, &layout, &target);
+    CHECK(warn & SL_DIST_PAX_CLAMPED);
+    CHECK(target.pax[0] == 20 && target.pax[1] == 40 && target.pax[2] == 5);
 }
 
 static void test_weights_and_limits(void)
@@ -196,7 +254,7 @@ typedef struct run_log {
 
 static void run(sl_engine *e, double dt, run_log *log)
 {
-    sl_engine_inputs in = {0, 0};
+    sl_engine_inputs in = {0, 0, 0.0, 0, 0};
     double t = 0.0;
 
     memset(log, 0, sizeof(*log));
@@ -328,14 +386,55 @@ static void test_determinism_and_large_steps(void)
     CHECK(fabs(lb.fuel_done - la.fuel_done) < 120.0);
 }
 
+/* Doors: closed doors block from the setup on; two doors board faster. */
+static void test_doors(void)
+{
+    sl_engine_options opt;
+    sl_engine e;
+    sl_loadsheet sheet;
+    sl_engine_inputs closed = {0, 0, 0.0, 1, 1};
+    sl_engine_inputs one = {0, 0, 1.0, 0, 0};
+    sl_engine_inputs two = {0, 0, 2.0, 0, 0};
+    double eta_one;
+    int i;
+
+    sl_engine_default_options(&opt);
+    opt.parallel = 1;
+    init_engine(&e, &opt, 5);
+    make_sheet(&sheet, 120, 60, 500.0, 0.0);
+    set_sheet(&e, &sheet);
+    sl_engine_start(&e, SL_OPS_ALL);
+    for (i = 0; i < 3000; i++) {
+        sl_engine_step(&e, 0.1, &closed);
+    }
+    CHECK(sl_load_pax(&e.current, &e.layout) == 0);
+    CHECK(sl_load_cargo(&e.current, &e.layout) == 0.0);
+    CHECK(e.ops[SL_OP_PAX].blocked != NULL
+          && strcmp(e.ops[SL_OP_PAX].blocked, "door closed") == 0);
+    CHECK(e.ops[SL_OP_CARGO].blocked != NULL);
+    /* A closed door is no reason to keep "Finish now" from working. */
+    CHECK(e.ops[SL_OP_PAX].status == SL_OP_SETUP);
+
+    sl_engine_step(&e, 0.1, &one);
+    CHECK(e.ops[SL_OP_PAX].blocked == NULL);
+    eta_one = sl_engine_eta(&e, SL_OP_PAX);
+    sl_engine_step(&e, 0.1, &two);
+    CHECK(fabs(sl_engine_eta(&e, SL_OP_PAX) - eta_one / 2.0)
+          < eta_one * 0.05);
+    for (i = 0; i < 20000 && sl_engine_busy(&e); i++) {
+        sl_engine_step(&e, 0.1, &two);
+    }
+    CHECK(same_load(&e));
+}
+
 static void test_pause_block_finish(void)
 {
     sl_engine_options opt;
     sl_engine e;
     sl_loadsheet sheet;
-    sl_engine_inputs moving = {1, 0};
-    sl_engine_inputs engines = {0, 1};
-    sl_engine_inputs none = {0, 0};
+    sl_engine_inputs moving = {1, 0, 0.0, 0, 0};
+    sl_engine_inputs engines = {0, 1, 0.0, 0, 0};
+    sl_engine_inputs none = {0, 0, 0.0, 0, 0};
     double fuel;
     int pax;
     int i;
@@ -390,7 +489,7 @@ static void test_target_change(void)
     sl_engine_options opt;
     sl_engine e;
     sl_loadsheet sheet;
-    sl_engine_inputs none = {0, 0};
+    sl_engine_inputs none = {0, 0, 0.0, 0, 0};
     run_log log;
     int i;
 
@@ -492,7 +591,7 @@ static void test_fuel_overfill(void)
     sl_engine_start(&e, SL_OP_BIT(SL_OP_FUEL));
     {
         double extra = e.fuel_extra;
-        sl_engine_inputs none = {0, 0};
+        sl_engine_inputs none = {0, 0, 0.0, 0, 0};
         int i;
         for (i = 0; i < 2000; i++) {
             sl_engine_step(&e, 0.1, &none);
@@ -513,7 +612,7 @@ static void test_unloading(void)
     sl_loadsheet sheet;
     sl_load full;
     sl_load empty;
-    sl_engine_inputs none = {0, 0};
+    sl_engine_inputs none = {0, 0, 0.0, 0, 0};
     run_log log;
     int i;
 
@@ -567,6 +666,8 @@ static void test_unloading(void)
 void test_engine(void)
 {
     test_split_and_distribute();
+    test_distribution_modes();
+    test_doors();
     test_weights_and_limits();
     test_realistic_sequence();
     test_sequence_options();

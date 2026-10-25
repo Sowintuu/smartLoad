@@ -48,6 +48,7 @@ add_library(smartload_core STATIC
     src/adapter_toliss.c
     src/app.c
     src/config.c
+    src/doors.c
     src/engine.c
     src/ground.c
     src/load.c

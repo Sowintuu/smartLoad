@@ -204,6 +204,35 @@ static void mock_set_vf(void *ctx, sl_dataref ref, const float *values,
     }
 }
 
+static void mock_set_vi(void *ctx, sl_dataref ref, const int *values,
+                        int offset, int count)
+{
+    sl_mock_ref *r = ref;
+    int n;
+    int i;
+
+    (void)ctx;
+    if (r == NULL) {
+        return;
+    }
+    n = clamp_range(r, offset, count);
+    for (i = 0; i < n; i++) {
+        r->values[offset + i] = (float)values[i];
+    }
+    /* ToLiss doors move at once: mode 2 open, 0 closed (1 auto: as is). */
+    if (strcmp(r->name, "AirbusFBW/PaxDoorModeArray") == 0
+        || strcmp(r->name, "AirbusFBW/CargoDoorModeArray") == 0) {
+        const char *ratio = r->name[10] == 'P' ? "AirbusFBW/PaxDoorArray"
+                                               : "AirbusFBW/CargoDoorArray";
+        for (i = 0; i < n; i++) {
+            if (values[i] != 1) {
+                sl_sim_mock_set(ctx, ratio, offset + i,
+                                values[i] == 2 ? 1.0f : 0.0f);
+            }
+        }
+    }
+}
+
 static int mock_dataref_info(void *ctx, sl_dataref ref, int *writable)
 {
     const sl_mock_ref *r = ref;
@@ -342,6 +371,9 @@ sl_sim_io sl_sim_mock_init(sl_sim_mock *mock)
     /* Ground services: EXT PWR contactor, native chocks and GPU */
     define_value(mock, "sim/cockpit/electrical/gpu_on", 0.0f);
     define_array(mock, "sim/flightmodel2/gear/is_chocked", 10, NULL, 0);
+    /* Doors (X-Plane has 20; the mock keeps the first 16) */
+    define_array(mock, "sim/cockpit2/switches/door_open", 16, NULL, 0);
+    define_array(mock, "sim/flightmodel2/misc/door_open_ratio", 16, NULL, 0);
     define_value(mock, "sim/cockpit2/electrical/GPU_generator_volts", 0.0f);
     define_value(mock, "sim/cockpit2/electrical/GPU_can_be_called_for",
                  1.0f);
@@ -362,6 +394,7 @@ sl_sim_io sl_sim_mock_init(sl_sim_mock *mock)
     io.get_vf = mock_get_vf;
     io.get_vi = mock_get_vi;
     io.set_vf = mock_set_vf;
+    io.set_vi = mock_set_vi;
     io.dataref_info = mock_dataref_info;
     io.find_command = mock_find_command;
     io.command_once = mock_command_once;

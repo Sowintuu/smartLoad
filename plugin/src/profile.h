@@ -59,6 +59,9 @@ typedef struct sl_profile {
     sl_zone zones[SL_MAX_ZONES];
     int n_holds;
     sl_hold holds[SL_MAX_HOLDS];
+    char hold_door[SL_MAX_HOLDS][SL_NAME_LEN];  /* door id, resolved */
+    int n_doors;
+    sl_door doors[SL_MAX_DOORS];
     /* fuel */
     double fuel_rate_kg_min;  /* 0 = option value */
     int n_tanks;

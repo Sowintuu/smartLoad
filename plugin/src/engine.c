@@ -21,6 +21,7 @@
 
 static const char *const k_blocked_moving = "aircraft moving";
 static const char *const k_blocked_engines = "engines running";
+static const char *const k_blocked_door = "door closed";
 
 void sl_engine_default_options(sl_engine_options *opt)
 {
@@ -231,6 +232,7 @@ void sl_engine_init(sl_engine *e, const sl_layout *layout,
     if (e->opt.doors < 1) {
         e->opt.doors = 1;
     }
+    e->door_factor = e->opt.doors;
     e->pax_weight_kg = 84.0;
     e->bag_weight_kg = 15.0;
     e->freight_noise = 1.0;
@@ -415,7 +417,7 @@ static void begin_setup(sl_engine *e, sl_op_kind kind)
                        : sl_rng_range(&e->rng, e->opt.board_rate_min,
                                       e->opt.board_rate_max);
         op->next_event =
-            sl_rng_exp(&e->rng, 60.0 / (op->rate * e->opt.doors));
+            sl_rng_exp(&e->rng, 60.0 / (op->rate * e->door_factor));
         break;
     case SL_OP_CARGO:
         op->rate = e->opt.freight_rate_kg_min;
@@ -506,7 +508,7 @@ static void run_pax(sl_engine *e, double dt)
         }
         e->current.pax[zone] += dir;
         e->load_changed = 1;
-        mean = 60.0 / (op->rate * e->opt.doors
+        mean = 60.0 / (op->rate * e->door_factor
                        * boarding_factor(op, fabs((double)pax_diff(e))));
         op->next_event = sl_rng_exp(&e->rng, mean);
     }
@@ -696,6 +698,23 @@ static void update_blocked(sl_engine *e, const sl_engine_inputs *in)
         && e->ops[SL_OP_FUEL].blocked == NULL) {
         e->ops[SL_OP_FUEL].blocked = k_blocked_engines;
     }
+    if (in == NULL) {
+        return;
+    }
+    if (in->pax_door_factor > 0.0) {
+        e->door_factor = in->pax_door_factor;
+    }
+    /* Doors are requested while an operation waits, so they only block
+     * from the setup on (no deadlock with "open when needed"). */
+    for (k = 0; k < SL_OP_FUEL; k++) {
+        sl_op *op = &e->ops[k];
+        int closed = k == SL_OP_PAX ? in->pax_doors_closed
+                                    : in->cargo_doors_closed;
+        if (closed && op->blocked == NULL
+            && (op->status == SL_OP_SETUP || op->status == SL_OP_RUNNING)) {
+            op->blocked = k_blocked_door;
+        }
+    }
 }
 
 int sl_engine_step(sl_engine *e, double dt, const sl_engine_inputs *in)
@@ -809,7 +828,7 @@ static double work_time(const sl_engine *e, sl_op_kind kind)
         double rate = op->status == SL_OP_SETUP || op->status == SL_OP_RUNNING
                           ? op->rate
                           : pax_rate_mean(e, op->direction);
-        return fabs((double)pax_diff(e)) * 60.0 / (rate * e->opt.doors);
+        return fabs((double)pax_diff(e)) * 60.0 / (rate * e->door_factor);
     }
     case SL_OP_CARGO: {
         double f = fabs(freight_diff(e));

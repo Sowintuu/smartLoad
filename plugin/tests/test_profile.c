@@ -25,13 +25,16 @@ static const char *const k_a346 =
     "\"mzfw_kg\":251000,\"mtow_kg\":380000,\"mlw_kg\":265000}]},"
     "\"cabin\":{\"zones\":[{\"name\":\"Fwd\",\"seats\":220},"
     "{\"id\":\"AFT\",\"seats\":220}]},"
-    "\"holds\":[{\"id\":\"FWD\",\"max_kg\":30482},"
+    "\"holds\":[{\"id\":\"FWD\",\"max_kg\":30482,\"door\":\"FWD cargo\","
+    "\"station\":3},"
     "{\"id\":\"AFT\",\"name\":\"Aft + bulk\",\"max_kg\":26329}],"
+    "\"doors\":[{\"id\":\"L1\",\"type\":\"pax\",\"index\":0,\"default\":true,"
+    "\"boarding_rate\":15},{\"id\":\"L2\",\"type\":\"pax\",\"index\":2},"
+    "{\"id\":\"FWD cargo\",\"type\":\"cargo\",\"index\":0}],"
     "\"fuel\":{\"rate_kg_min\":1500,"
     "\"tanks\":[{\"index\":0,\"name\":\"Center\"},{\"index\":7,"
     "\"name\":\"Trim\"}],\"sequence\":[[1,2,3,4],[0,7]]},"
-    "\"toliss\":{\"apply_interval_s\":2,\"ext_pwr_index\":3},"
-    "\"doors\":[]}";
+    "\"toliss\":{\"apply_interval_s\":2,\"ext_pwr_index\":3}}";
 
 static void test_regex(void)
 {
@@ -61,6 +64,12 @@ static void test_parse(void)
     CHECK(p.n_zones == 2 && p.zones[1].seats == 220);
     CHECK(strcmp(p.zones[1].name, "AFT") == 0);
     CHECK(p.n_holds == 2 && strcmp(p.holds[1].name, "Aft + bulk") == 0);
+    CHECK(p.holds[0].door == 3 && p.holds[0].station == 4);
+    CHECK(p.holds[1].door == 0 && p.holds[1].station == 0);
+    CHECK(p.n_doors == 3 && p.doors[0].default_used);
+    CHECK(!p.doors[1].default_used);
+    CHECK(p.doors[1].index == 2 && p.doors[2].type == SL_DOOR_CARGO);
+    CHECK(p.doors[0].board_rate == 15.0);
     CHECK(p.fuel_rate_kg_min == 1500.0);
     CHECK(p.apply_interval_s == 2.0 && p.ext_pwr_index == 3);
     /* tanks 0 and 7 named, 1-4 only in the sequence */
