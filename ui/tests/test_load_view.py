@@ -299,3 +299,17 @@ def test_chocks_wait_for_brake_pressure(qapp, devhost, tmp_settings):
     assert wait_until(lambda: not ground(view).get("chocks"))
     assert view.chocks_label.text() == "No chocks"
     window.close()
+
+
+def test_english_number_format(qapp):
+    from PySide6.QtCore import QLocale
+
+    from smartload_ui.app import use_english_numbers
+    from smartload_ui.views.load import MassSpinBox
+
+    QLocale.setDefault(QLocale(QLocale.Language.German,
+                               QLocale.Country.Germany))
+    use_english_numbers()
+    spin = MassSpinBox(100000, 100)
+    spin.set_kg(60000)
+    assert spin.text() == "60,000 kg"

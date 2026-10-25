@@ -20,7 +20,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 def qapp():
     from PySide6.QtWidgets import QApplication
 
+    from smartload_ui.app import use_english_numbers
+
     app = QApplication.instance() or QApplication([])
+    use_english_numbers()
     yield app
 
 

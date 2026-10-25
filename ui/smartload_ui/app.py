@@ -4,6 +4,7 @@ import argparse
 import logging
 import sys
 
+from PySide6.QtCore import QLocale
 from PySide6.QtWidgets import QApplication
 
 from smartload_ui import __version__
@@ -25,6 +26,13 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
+def use_english_numbers():
+    """Number format of all widgets: the texts are English, and with e.g.
+    a German locale "60.000 kg" would read like 60 kg."""
+    QLocale.setDefault(QLocale(QLocale.Language.English,
+                               QLocale.Country.UnitedStates))
+
+
 def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
     logging.basicConfig(
@@ -34,6 +42,7 @@ def main(argv=None):
     app = QApplication(sys.argv[:1])
     app.setApplicationName("smartLoad")
     app.setApplicationVersion(__version__)
+    use_english_numbers()
 
     window = MainWindow(settings_mod.load())
     window.show()

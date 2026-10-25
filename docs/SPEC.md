@@ -987,6 +987,8 @@ be added without changing the version; clients must ignore unknown fields.
 - Works without connection: a loadsheet can be prepared and is sent as soon
   as the plugin is reachable.
 - English UI texts in v1; strings kept translatable (Qt `tr()`).
+- Numbers always in English format ("60,000 kg"), independent of the
+  system locale, like the texts and the loadsheet.
 - kg/lbs switch (kg default). All values are converted only for display.
 - Event log (last events, warnings in colour).
 
