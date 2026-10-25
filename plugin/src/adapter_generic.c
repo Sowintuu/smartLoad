@@ -6,6 +6,8 @@
  * Generic adapter: standard X-Plane 12 datarefs (docs/SPEC.md, 9.3).
  * Dataref names are still to be verified in the test session.
  * Payload goes to m_fixed (no CG effect); payload stations come later.
+ * Chocks are not shown (no generic dataref known); the GPU uses gpu_on,
+ * which also serves as EXT PWR switch.
  */
 #include "adapter.h"
 
@@ -34,6 +36,7 @@ typedef struct generic_refs {
     sl_dataref engn_running;
     sl_dataref parking_brake;
     sl_dataref beacon;
+    sl_dataref gpu_on;
 } generic_refs;
 
 static generic_refs g_refs;
@@ -114,6 +117,9 @@ static int generic_init(sl_adapter *ad, sl_layout *layout)
     r->parking_brake =
         find(sim, "sim/cockpit2/controls/parking_brake_ratio", 1);
     r->beacon = find(sim, "sim/cockpit2/switches/beacon_on", 1);
+    r->gpu_on = find(sim, "sim/cockpit/electrical/gpu_on", 0);
+    ad->has_chocks = 0;
+    ad->has_gpu = r->gpu_on != NULL;
 
     memset(layout, 0, sizeof(*layout));
     layout->n_zones = 1;
@@ -220,6 +226,36 @@ static void generic_write_load(sl_adapter *ad, const sl_layout *layout,
     sim->set_f(sim->ctx, r->m_fixed, (float)payload_kg);
 }
 
+static int generic_set_chocks(sl_adapter *ad, int on)
+{
+    (void)ad;
+    (void)on;
+    return -1;
+}
+
+static int generic_set_gpu(sl_adapter *ad, int on)
+{
+    const sl_sim_io *sim = ad->sim;
+    generic_refs *r = ad->priv;
+
+    if (r->gpu_on == NULL) {
+        return -1;
+    }
+    sim->set_i(sim->ctx, r->gpu_on, on != 0);
+    return 0;
+}
+
+static int generic_ext_pwr_switch(sl_adapter *ad)
+{
+    const sl_sim_io *sim = ad->sim;
+    generic_refs *r = ad->priv;
+
+    if (r->gpu_on == NULL) {
+        return -1;
+    }
+    return sim->get_i(sim->ctx, r->gpu_on) != 0;
+}
+
 sl_adapter *sl_adapter_generic(const sl_sim_io *sim)
 {
     memset(&g_refs, 0, sizeof(g_refs));
@@ -228,6 +264,9 @@ sl_adapter *sl_adapter_generic(const sl_sim_io *sim)
     g_adapter.read_phase = generic_read_phase;
     g_adapter.read_load = generic_read_load;
     g_adapter.write_load = generic_write_load;
+    g_adapter.set_chocks = generic_set_chocks;
+    g_adapter.set_gpu = generic_set_gpu;
+    g_adapter.ext_pwr_switch = generic_ext_pwr_switch;
     g_adapter.sim = sim;
     g_adapter.priv = &g_refs;
     return &g_adapter;

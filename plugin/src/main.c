@@ -10,7 +10,9 @@
 #include "log.h"
 #include "sim_io_xplm.h"
 
+#include "XPLMDataAccess.h"
 #include "XPLMDefs.h"
+#include "XPLMMenus.h"
 #include "XPLMPlugin.h"
 #include "XPLMProcessing.h"
 #include "XPLMUtilities.h"
@@ -22,9 +24,47 @@
 #define SL_PATH_MAX 1024
 #define SL_TICK_S 0.1f
 
+/* Message to DataRefEditor / DataRefTool to show our datarefs. */
+#define MSG_ADD_DATAREF 0x01000000
+
 static char g_plugin_dir[SL_PATH_MAX];
 static XPLMFlightLoopID g_loop;
 static sl_app *g_app;
+static XPLMCommandRef g_commands[SL_CMD_COUNT];
+static XPLMMenuID g_menu;
+static int g_datarefs_announced;
+
+/* Published datarefs (docs/SPEC.md, 5.5). */
+typedef enum dataref_id {
+    DR_STATE = 0,
+    DR_PAX_ON_BOARD,
+    DR_PAX_TARGET,
+    DR_CARGO_KG,
+    DR_FUEL_TARGET_KG,
+    DR_PROGRESS,
+    DR_CHOCKS,
+    DR_GPU,
+    DR_COUNT
+} dataref_id;
+
+static const struct {
+    const char *name;
+    int is_float;
+} k_datarefs[DR_COUNT] = {
+    {"smartLoad/state", 0},
+    {"smartLoad/pax_on_board", 0},
+    {"smartLoad/pax_target", 0},
+    {"smartLoad/cargo_kg", 1},
+    {"smartLoad/fuel_target_kg", 1},
+    {"smartLoad/progress", 1},
+    {"smartLoad/chocks", 0},
+    {"smartLoad/gpu", 0},
+};
+
+static XPLMDataRef g_datarefs[DR_COUNT];
+
+/* Menu items handled by the menu callback (others run commands). */
+enum { MENU_RELOAD_AIRCRAFT = 1 };
 
 static void log_to_xplane(const char *line)
 {
@@ -77,6 +117,151 @@ static void plugin_file(char *out, size_t size, const char *name)
     }
 }
 
+/* ---- datarefs ----------------------------------------------------------- */
+
+static int read_int(void *refcon)
+{
+    sl_status st;
+
+    if (g_app == NULL) {
+        return 0;
+    }
+    sl_app_status(g_app, &st);
+    switch ((dataref_id)(intptr_t)refcon) {
+    case DR_STATE:
+        return st.state;
+    case DR_PAX_ON_BOARD:
+        return st.pax_on_board;
+    case DR_PAX_TARGET:
+        return st.pax_target;
+    case DR_CHOCKS:
+        return st.chocks;
+    case DR_GPU:
+        return st.gpu;
+    default:
+        return 0;
+    }
+}
+
+static float read_float(void *refcon)
+{
+    sl_status st;
+
+    if (g_app == NULL) {
+        return 0.0f;
+    }
+    sl_app_status(g_app, &st);
+    switch ((dataref_id)(intptr_t)refcon) {
+    case DR_CARGO_KG:
+        return st.cargo_kg;
+    case DR_FUEL_TARGET_KG:
+        return st.fuel_target_kg;
+    case DR_PROGRESS:
+        return st.progress;
+    default:
+        return 0.0f;
+    }
+}
+
+static void register_datarefs(void)
+{
+    int i;
+
+    for (i = 0; i < DR_COUNT; i++) {
+        void *refcon = (void *)(intptr_t)i;
+        if (k_datarefs[i].is_float) {
+            g_datarefs[i] = XPLMRegisterDataAccessor(
+                k_datarefs[i].name, xplmType_Float, 0, NULL, NULL,
+                read_float, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+                NULL, refcon, NULL);
+        } else {
+            g_datarefs[i] = XPLMRegisterDataAccessor(
+                k_datarefs[i].name, xplmType_Int, 0, read_int, NULL, NULL,
+                NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, refcon,
+                NULL);
+        }
+    }
+}
+
+static void unregister_datarefs(void)
+{
+    int i;
+
+    for (i = 0; i < DR_COUNT; i++) {
+        if (g_datarefs[i] != NULL) {
+            XPLMUnregisterDataAccessor(g_datarefs[i]);
+            g_datarefs[i] = NULL;
+        }
+    }
+}
+
+/* Lets DataRefEditor / DataRefTool list our datarefs. */
+static void announce_datarefs(void)
+{
+    static const char *const editors[] = {
+        "xplanesdk.examples.DataRefEditor", "com.leecbaker.datareftool"
+    };
+    size_t e;
+    int i;
+
+    for (e = 0; e < sizeof(editors) / sizeof(editors[0]); e++) {
+        XPLMPluginID id = XPLMFindPluginBySignature(editors[e]);
+        if (id == XPLM_NO_PLUGIN_ID) {
+            continue;
+        }
+        for (i = 0; i < DR_COUNT; i++) {
+            XPLMSendMessageToPlugin(id, MSG_ADD_DATAREF,
+                                    (void *)k_datarefs[i].name);
+        }
+    }
+}
+
+/* ---- commands and menu -------------------------------------------------- */
+
+static int command_handler(XPLMCommandRef cmd, XPLMCommandPhase phase,
+                           void *refcon)
+{
+    (void)cmd;
+    if (phase == xplm_CommandBegin && g_app != NULL) {
+        sl_app_run_command(g_app, (sl_command)(intptr_t)refcon);
+    }
+    return 1;
+}
+
+static void menu_handler(void *menu_ref, void *item_ref)
+{
+    (void)menu_ref;
+    if ((intptr_t)item_ref == MENU_RELOAD_AIRCRAFT && g_app != NULL) {
+        sl_app_aircraft_changed(g_app);
+    }
+}
+
+static void create_commands_and_menu(void)
+{
+    int item;
+    int i;
+
+    for (i = 0; i < SL_CMD_COUNT; i++) {
+        g_commands[i] = XPLMCreateCommand(sl_command_name((sl_command)i),
+                                          sl_command_description(
+                                              (sl_command)i));
+    }
+    item = XPLMAppendMenuItem(XPLMFindPluginsMenu(), "smartLoad", NULL, 0);
+    g_menu = XPLMCreateMenu("smartLoad", XPLMFindPluginsMenu(), item,
+                            menu_handler, NULL);
+    if (g_menu == NULL) {
+        SL_WARN("cannot create the menu");
+        return;
+    }
+    for (i = 0; i < SL_CMD_COUNT; i++) {
+        XPLMAppendMenuItemWithCommand(
+            g_menu, sl_command_description((sl_command)i), g_commands[i]);
+    }
+    XPLMAppendMenuSeparator(g_menu);
+    XPLMAppendMenuItem(g_menu, "Reload aircraft",
+                       (void *)(intptr_t)MENU_RELOAD_AIRCRAFT, 0);
+}
+
 static float flight_loop(float elapsed_since_last_call,
                          float elapsed_since_last_loop, int counter,
                          void *refcon)
@@ -84,6 +269,11 @@ static float flight_loop(float elapsed_since_last_call,
     (void)elapsed_since_last_loop;
     (void)counter;
     (void)refcon;
+    if (!g_datarefs_announced) {
+        /* Other plugins are loaded by now. */
+        announce_datarefs();
+        g_datarefs_announced = 1;
+    }
     if (g_app != NULL) {
         sl_app_tick(g_app, (double)elapsed_since_last_call);
     }
@@ -105,11 +295,16 @@ PLUGIN_API int XPluginStart(char *out_name, char *out_sig, char *out_desc)
     sl_log_init(log_to_xplane, log_path, SL_LOG_INFO);
     SL_INFO("version %s starting, plugin folder '%s'", SL_VERSION,
             g_plugin_dir);
+    create_commands_and_menu();
     return 1;
 }
 
 PLUGIN_API void XPluginStop(void)
 {
+    if (g_menu != NULL) {
+        XPLMDestroyMenu(g_menu);
+        g_menu = NULL;
+    }
     SL_INFO("stopped");
     sl_log_shutdown();
 }
@@ -120,6 +315,7 @@ PLUGIN_API int XPluginEnable(void)
     char cfg_path[SL_PATH_MAX];
     sl_config cfg;
     sl_sim_io sim;
+    int i;
 
     plugin_file(cfg_path, sizeof(cfg_path), "smartLoad.json");
     sl_config_load(&cfg, cfg_path);
@@ -140,12 +336,25 @@ PLUGIN_API int XPluginEnable(void)
     g_loop = XPLMCreateFlightLoop(&params);
     XPLMScheduleFlightLoop(g_loop, SL_TICK_S, 1);
 
+    for (i = 0; i < SL_CMD_COUNT; i++) {
+        XPLMRegisterCommandHandler(g_commands[i], command_handler, 1,
+                                   (void *)(intptr_t)i);
+    }
+    register_datarefs();
+    g_datarefs_announced = 0;
     SL_INFO("enabled");
     return 1;
 }
 
 PLUGIN_API void XPluginDisable(void)
 {
+    int i;
+
+    for (i = 0; i < SL_CMD_COUNT; i++) {
+        XPLMUnregisterCommandHandler(g_commands[i], command_handler, 1,
+                                     (void *)(intptr_t)i);
+    }
+    unregister_datarefs();
     if (g_loop != NULL) {
         XPLMDestroyFlightLoop(g_loop);
         g_loop = NULL;

@@ -2,7 +2,7 @@
 
 | Item | Value |
 |---|---|
-| Document version | 0.4 (draft) |
+| Document version | 0.5 (draft) |
 | Status | For review |
 | Target simulator | X-Plane 12 (XPLM SDK 4.x) |
 | First platform | Linux x86_64; Windows and macOS later |
@@ -236,13 +236,13 @@ Profiles can also be placed in the aircraft folder as
 
 ### 5.4 Menu and commands
 
-Menu **Plugins → smartLoad**:
-- Start loading / Pause / Resume
-- Deboard now
-- Chocks on/off, GPU on/off
-- Reload aircraft profile
-- Probe datarefs (diagnostics, see 9.4)
-- Start control window (later: launches the UI if a path is configured)
+Menu **Plugins → smartLoad** (M3): one item per command below (the menu
+shows key bindings), a separator and **Reload aircraft**. Later:
+- Probe datarefs (diagnostics, see 9.4, M4)
+- Start control window (launches the UI if a path is configured, O-6)
+
+Commands report problems (e.g. "Start loading: No loadsheet set") as a
+warning event (`COMMAND_FAILED`) in the UI and the log.
 
 X-Plane commands (bindable to keys/joystick buttons):
 
@@ -254,7 +254,7 @@ X-Plane commands (bindable to keys/joystick buttons):
 | `smartLoad/instant` | Finish all running operations instantly |
 | `smartLoad/chocks_toggle` | Place/remove chocks |
 | `smartLoad/gpu_toggle` | Connect/disconnect GPU |
-| `smartLoad/ready_for_departure` | Mark turnaround complete (enables departure rules) |
+| `smartLoad/ready_for_departure` | Enable the departure rules before loading is complete |
 
 ### 5.5 Plugin datarefs (published by smartLoad)
 
@@ -263,14 +263,16 @@ state, smartLoad publishes read-only datarefs:
 
 | Dataref | Type | Meaning |
 |---|---|---|
-| `smartLoad/state` | int | Overall state (enum, section 6) |
+| `smartLoad/state` | int | Overall state: 0 IDLE, 1 PLANNED, 2 LOADING, 3 PAUSED, 4 LOADED, 5 DEPARTED, 6 ARRIVED, 7 UNLOADING |
 | `smartLoad/pax_on_board` | int | Passengers on board |
 | `smartLoad/pax_target` | int | Target passengers |
 | `smartLoad/cargo_kg` | float | Bags + cargo on board |
 | `smartLoad/fuel_target_kg` | float | Target block fuel |
-| `smartLoad/progress` | float | Overall progress 0…1 |
+| `smartLoad/progress` | float | Mean progress of the requested operations 0…1 (1 in LOADED) |
 | `smartLoad/chocks` | int | 0/1 |
 | `smartLoad/gpu` | int | 0/1 |
+
+The datarefs are announced to DataRefEditor and DataRefTool when present.
 
 ---
 
@@ -415,6 +417,14 @@ Expert options:
     possible).
 - Tank capacities come from the sim (`acf_m_fuel_tot × acf_tank_rat[i]`).
 - Defuelling: reverse sequence.
+- **Overfill** (option `fuel_overfill`, default on): like a real fueler,
+  smartLoad ends slightly *above* the ordered fuel, never below it. The
+  fueler meters litres, and density, meter rounding and gauge accuracy mean
+  the result is never exact; ending above the order is accepted, ending
+  below it is not. The extra is random between 20 % and 100 % of
+  (0.5 % of the uplift + 20 kg), at most 250 kg, distributed like normal
+  fuel and never above the tank capacity. No overfill when defuelling.
+  (Actual tolerances are operator-specific; these values are an estimate.)
 
 ### 7.5 Time factor
 
@@ -505,18 +515,27 @@ Then:
 1. Chocks placed (after a random 10–30 s, "ground crew arrives").
 2. GPU connected (after a further 20–60 s).
 3. State `ARRIVED`. If auto-deboard is enabled, deboarding starts after the
-   configured delay (default 60 s); otherwise the UI shows **Deboard**.
+   configured delay (default 60 s) if there is payload on board; otherwise
+   the UI shows **Deboard**. A loadsheet stored for the next flight
+   (state `PLANNED` right after arrival) is kept and planned again after
+   deboarding.
 
-Each action can be disabled individually.
+Each action can be disabled individually. Ground crew delays are simulated
+time (divided by the time factor; instant = at once) and stop while
+X-Plane is paused.
+
+If the aircraft departs (engines running or moving) while chocks or GPU are
+still in place, they are removed at once with a warning (`GROUND_REMOVED`).
 
 ### 8.3 Departure rules
 
-Active in state `LOADED` (or after **Ready for departure**), and in `IDLE`/
-`PLANNED` if the user enables "departure rules always active".
+GPU and chocks rules are active in state `LOADED` or after **Ready for
+departure** (button in the Standard view, command). The beacon rule is
+always active on the ground.
 
 - **GPU removal:** when the aircraft's EXT PWR switch is switched **off**
-  (ToLiss: EXT PWR pushbutton; generic: profile dataref) → GPU disconnected
-  after 5–15 s.
+  (ToLiss: EXT PWR pushbutton; generic: `sim/cockpit/electrical/gpu_on`,
+  which is both the GPU and its switch) → GPU disconnected after 5–15 s.
 - **Chocks removal:** when the parking brake is **set** (transition from
   released to set) while chocks are on → chocks removed after 10–30 s.
   On a real Airbus the parking brake is often released once the chocks are in
@@ -541,6 +560,15 @@ action overrides the automatic rules until the next phase change.
 
 Option (default on): if the session starts on the ground with engines off,
 place chocks and connect the GPU immediately.
+
+### 8.6 Generic aircraft
+
+No generic X-Plane dataref for chocks is known (O-3), so on generic
+aircraft chocks exist only in smartLoad (shown in the UI and as
+`smartLoad/chocks`). The GPU is written to `sim/cockpit/electrical/gpu_on`
+(to verify). Profiles (M4) can name aircraft-specific datarefs. The
+`aircraft` message tells the UI whether chocks / GPU are visible in the
+aircraft (`capabilities.chocks_visible`, `capabilities.gpu_visible`).
 
 ---
 
@@ -792,8 +820,8 @@ named. Unit conversion is done only in the UI.
 | `set_time_factor` | `{factor: 1\|2\|5\|10\|0}` | `0` = instant. |
 | `get_options` | – | Request `options`. |
 | `set_options` | same structure as `options` (only changed fields) | Sequencing, safety options, rates; saved in `smartLoad.json`. |
-| `ground` | `{chocks?: bool, gpu?: bool}` | Manual chocks/GPU. |
-| `ready_for_departure` | – | Enable departure rules. |
+| `ground` | `{chocks?: bool, gpu?: bool}` | Manual chocks/GPU, at once. Placing needs the aircraft on the ground. |
+| `ready_for_departure` | – | Enable departure rules (not in `DEPARTED`/`UNLOADING`). |
 | `probe` | – | Run dataref probe, reply `probe_result`. |
 | `export_profile` | – | Write profile skeleton for current aircraft. |
 
@@ -836,6 +864,10 @@ After `hello` the plugin sends `welcome`, `options`, `aircraft` and `state`.
   "limits": { "mzfw_kg": 58500, "mtow_kg": 65119, "mlw_kg": 62500,
               "fuel_capacity_kg": 18700, "seats": 126,
               "exceeded": ["MZFW"] },
+  "ground": { "chocks": true, "chocks_pending": null, "gpu": false,
+              "gpu_pending": "on", "ext_pwr": false,
+              "departure_armed": false, "ready_for_departure": false,
+              "deboard_in_s": 45 },
   "phase": { "on_ground": true, "groundspeed_kt": 0, "engines_running": false,
              "parking_brake": true, "beacon": false }
 }
@@ -852,7 +884,13 @@ Event codes (M1): `LOADING_STARTED`, `LOADING_COMPLETE`, `LOADING_ABORTED`,
 `BOARDING_COMPLETE`, `DEBOARDING_COMPLETE`, `CARGO_LOADED`,
 `CARGO_UNLOADED`, `FUELLING_COMPLETE`, `DEFUELLING_COMPLETE`, `OP_BLOCKED`,
 `DEPARTED`, `ARRIVED`, `LIMIT_SEATS`, `LIMIT_FUEL`, `LIMIT_HOLD`,
-`LIMIT_MZFW`, `LIMIT_MTOW`, `LIMIT_MLW`.
+`LIMIT_MZFW`, `LIMIT_MTOW`, `LIMIT_MLW`, `CHOCKS_ON`, `CHOCKS_OFF`,
+`GPU_CONNECTED`, `GPU_DISCONNECTED`, `GROUND_REMOVED`,
+`READY_FOR_DEPARTURE`, `COMMAND_FAILED`.
+
+`ground.*_pending` is `"on"`/`"off"` while the ground crew is on its way;
+`ext_pwr` is the cockpit switch (`null` = unknown); `deboard_in_s` counts
+down to automatic deboarding (real seconds, `null` if not armed).
 
 Error codes: `bad_json`, `bad_message`, `hello_required`,
 `protocol_unsupported`, `unknown_type`, `not_implemented`, `bad_value`,
@@ -922,7 +960,8 @@ losing data.
 **Simple**
 - SimBrief Pilot ID + **Fetch**.
 - Passengers, cargo (kg), block fuel (kg).
-- **Start**, **Pause**, **Deboard**, time factor selector.
+- **Start**, **Pause**, **Stop**, **Finish now**, **Deboard**, time factor
+  selector.
 - One progress bar per area (pax, cargo, fuel) and overall ETA.
 - Chocks/GPU status with buttons **Place/Remove chocks** and
   **Connect/Disconnect GPU**.
@@ -939,8 +978,8 @@ losing data.
   passenger) – stored in the plugin.
 - Window options (SimBrief weights, bag split, show final loadsheet
   automatically) – stored in the UI settings.
-- Later (M3): auto rules on/off (arrival chocks/GPU, auto-deboard,
-  departure rules). CG when available (M4/M5).
+- Ground services: **Ready for departure** button; options for every
+  automatic rule and the deboarding delay. CG when available (M4/M5).
 
 The **Loadsheet** button (and View → Loadsheet, Ctrl+L) is available on
 every level once a loadsheet exists.
@@ -1038,6 +1077,7 @@ lb as selected in the UI.
     "sequence": "realistic",
     "fuel_with_pax": true,
     "pause_fuel_engines_running": true,
+    "fuel_overfill": true,
     "block_above_limits": false,
     "boarding_delay_min": 10,
     "fuel_rate_kg_min": 600,
@@ -1049,8 +1089,9 @@ lb as selected in the UI.
 }
 ```
 
-`sequence`: `realistic` (7.1) or `parallel`. The `auto` section is used from
-M3 on.
+`sequence`: `realistic` (7.1) or `parallel`. `auto` = ground services
+(section 8). The UI changes both sections with `set_options`; `options`
+contains `loading`, `auto` and `continue_when_paused`.
 
 Options set from the UI (`set_options`) are saved here, so the plugin keeps
 them across sessions even without the UI.
@@ -1151,7 +1192,7 @@ Checklist (to be expanded into `docs/TESTPLAN.md`):
 | M0 | Repo skeleton, CMake build, plugin loads/unloads, logging, TCP server with `hello`/`welcome`, Python UI connects. Fake plugin server. | done |
 | M1 | Generic adapter, loading engine (pax/cargo/fuel), state machine (incl. departure/arrival detection), time factor, Simple view. | done |
 | M2 | SimBrief import, Standard view, final loadsheet, limits. | done |
-| M3 | Ground services (chocks/GPU, auto-deboard), commands, published datarefs. | |
+| M3 | Ground services (chocks/GPU, auto-deboard), commands, published datarefs. | done |
 | M4 | ToLiss adapter + A319/A346 profiles (candidate datarefs), dataref probe, profile export. | |
 | M5 | Expert view, zones/doors/holds details, payload stations, external change detection. | |
 | T1 | **Test session with X-Plane** (Linux), fix datarefs and tuning. | |

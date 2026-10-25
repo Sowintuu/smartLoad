@@ -186,14 +186,15 @@ void sl_split_int(int total, const double *weights, int n, int *out)
     }
 }
 
-static void distribute_fuel(double fuel, const sl_layout *layout,
-                            sl_load *target)
+void sl_load_distribute_fuel(double fuel, const sl_layout *layout,
+                             double *fuel_kg)
 {
     int step;
     int max_step = 0;
     int i;
 
     for (i = 0; i < layout->n_tanks; i++) {
+        fuel_kg[i] = 0.0;
         if (layout->tanks[i].step > max_step) {
             max_step = layout->tanks[i].step;
         }
@@ -212,8 +213,7 @@ static void distribute_fuel(double fuel, const sl_layout *layout,
         amount = fuel < cap ? fuel : cap;
         for (i = 0; i < layout->n_tanks; i++) {
             if (layout->tanks[i].step == step) {
-                target->fuel_kg[i] =
-                    amount * layout->tanks[i].capacity_kg / cap;
+                fuel_kg[i] = amount * layout->tanks[i].capacity_kg / cap;
             }
         }
         fuel -= amount;
@@ -270,6 +270,6 @@ int sl_load_distribute(const sl_loadsheet *sheet, const sl_layout *layout,
         fuel = capacity;
         warnings |= SL_DIST_FUEL_CLAMPED;
     }
-    distribute_fuel(fuel, layout, target);
+    sl_load_distribute_fuel(fuel, layout, target->fuel_kg);
     return warnings;
 }

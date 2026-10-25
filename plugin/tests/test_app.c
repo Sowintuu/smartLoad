@@ -8,6 +8,8 @@
 #include "test.h"
 #include "test_client.h"
 
+#include "engine.h"
+
 #include <math.h>
 #include <string.h>
 #include <unistd.h>
@@ -220,7 +222,9 @@ static void test_load_and_unload(void)
     fuel = sl_sim_mock_get(&mock, "sim/flightmodel/weight/m_fuel", 0)
            + sl_sim_mock_get(&mock, "sim/flightmodel/weight/m_fuel", 1)
            + sl_sim_mock_get(&mock, "sim/flightmodel/weight/m_fuel", 2);
-    CHECK(fabsf(fuel - 9000.0f) < 0.5f);
+    /* 9000 kg ordered, 3000 kg on board: a little more is fuelled. */
+    CHECK(fuel >= 9000.0f);
+    CHECK(fuel <= 9000.0f + sl_engine_overfill_max(6000.0) + 0.5f);
 
     /* Fuel burnt by the sim is picked up. */
     sl_sim_mock_set(&mock, "sim/flightmodel/weight/m_fuel", 0, 4000.0f);
@@ -372,8 +376,121 @@ static void test_limits_and_plan(void)
     sl_app_destroy(app);
 }
 
+static int bool_at(const cJSON *msg, const char *key)
+{
+    const cJSON *g = cJSON_GetObjectItemCaseSensitive(payload(msg), "ground");
+
+    return cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(g, key));
+}
+
+static void tick(sl_app *app, sl_sim_mock *mock, double seconds)
+{
+    double t;
+
+    for (t = 0.0; t < seconds; t += 0.1) {
+        mock->time += 0.1;
+        sl_app_tick(app, 0.1);
+    }
+}
+
+#define GPU_REF "sim/cockpit/electrical/gpu_on"
+#define BRAKE_REF "sim/cockpit2/controls/parking_brake_ratio"
+#define BEACON_REF "sim/cockpit2/switches/beacon_on"
+#define ENGINE_REF "sim/flightmodel/engine/ENGN_running"
+
+static void test_ground_services(void)
+{
+    sl_sim_mock mock;
+    sl_app *app = make_app(&mock);
+    test_client c;
+    cJSON *msg;
+    sl_status st;
+
+    /* Session start at the gate: chocks and GPU in place. */
+    CHECK(sl_sim_mock_get(&mock, GPU_REF, 0) == 1.0f);
+    sl_app_status(app, &st);
+    CHECK(st.chocks == 1 && st.gpu == 1 && st.state == SL_STATE_IDLE);
+
+    connect_and_greet(&c, app);
+    g_recv_dt = 0.0;
+    CHECK(error_code_is(request(&c, app,
+                                "{\"type\":\"ground\",\"id\":1,"
+                                "\"payload\":{\"chocks\":1}}\n"),
+                        "bad_value"));
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"ground\",\"id\":2,"
+                         "\"payload\":{\"gpu\":false}}\n")));
+    CHECK(sl_sim_mock_get(&mock, GPU_REF, 0) == 0.0f);
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"ground\",\"id\":3,"
+                         "\"payload\":{\"gpu\":true}}\n")));
+    msg = get_state(&c, app);
+    CHECK(bool_at(msg, "chocks") && bool_at(msg, "gpu"));
+    CHECK(bool_at(msg, "ext_pwr"));
+    CHECK(!bool_at(msg, "departure_armed"));
+    cJSON_Delete(msg);
+
+    /* Load instantly; LOADED arms the departure rules. */
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_loadsheet\",\"id\":4,\"payload\":"
+                         "{\"pax\":50,\"block_fuel_kg\":3000}}\n")));
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_time_factor\",\"id\":5,"
+                         "\"payload\":{\"factor\":0}}\n")));
+    CHECK(is_ack(request(&c, app, "{\"type\":\"start\",\"id\":6}\n")));
+    msg = get_state(&c, app);
+    CHECK(strcmp(payload_str(msg, "state"), "LOADED") == 0);
+    CHECK(bool_at(msg, "departure_armed"));
+    cJSON_Delete(msg);
+
+    /* EXT PWR off in the cockpit -> GPU removed. */
+    sl_sim_mock_set(&mock, GPU_REF, 0, 0.0f);
+    tick(app, &mock, 0.5);
+    sl_app_status(app, &st);
+    CHECK(st.gpu == 0 && st.chocks == 1);
+
+    /* Beacon on -> chocks removed; engines on -> departed. */
+    sl_sim_mock_set(&mock, BEACON_REF, 0, 1.0f);
+    tick(app, &mock, 0.5);
+    sl_app_status(app, &st);
+    CHECK(st.chocks == 0);
+    sl_sim_mock_set(&mock, BRAKE_REF, 0, 0.0f);
+    sl_sim_mock_set(&mock, ENGINE_REF, 0, 1.0f);
+    tick(app, &mock, 0.5);
+    sl_app_status(app, &st);
+    CHECK(st.state == SL_STATE_DEPARTED);
+
+    /* Arrival: chocks, GPU and deboarding (instant time factor). */
+    sl_sim_mock_set(&mock, ENGINE_REF, 0, 0.0f);
+    sl_sim_mock_set(&mock, BEACON_REF, 0, 0.0f);
+    sl_sim_mock_set(&mock, BRAKE_REF, 0, 1.0f);
+    tick(app, &mock, 11.0);
+    sl_app_status(app, &st);
+    CHECK(st.chocks == 1 && st.gpu == 1);
+    CHECK(sl_sim_mock_get(&mock, GPU_REF, 0) == 1.0f);
+    CHECK(st.pax_on_board == 0);
+    CHECK(st.state == SL_STATE_IDLE);
+    g_recv_dt = 0.01;
+    close(c.fd);
+
+    /* X-Plane commands. */
+    sl_app_run_command(app, SL_CMD_CHOCKS_TOGGLE);
+    sl_app_status(app, &st);
+    CHECK(st.chocks == 0);
+    sl_app_run_command(app, SL_CMD_GPU_TOGGLE);
+    sl_app_status(app, &st);
+    CHECK(st.gpu == 0);
+    sl_app_run_command(app, SL_CMD_START); /* no loadsheet: warning only */
+    sl_app_status(app, &st);
+    CHECK(st.state == SL_STATE_IDLE);
+    CHECK(strcmp(sl_command_name(SL_CMD_READY),
+                 "smartLoad/ready_for_departure") == 0);
+    sl_app_destroy(app);
+}
+
 void test_app(void)
 {
+    test_ground_services();
     test_limits_and_plan();
     test_aircraft_setup();
     test_load_and_unload();

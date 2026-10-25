@@ -9,6 +9,7 @@
 #define SL_CONFIG_H
 
 #include "cJSON.h"
+#include "ground.h"
 #include "log.h"
 #include "turn.h"
 
@@ -23,6 +24,7 @@ typedef struct sl_config {
     sl_log_level log_level;
     /* Loading */
     sl_turn_options turn;
+    sl_ground_options ground;
     int empty_payload_on_load;  /* remove payload when an aircraft loads */
     double default_pax_weight_kg;
     double default_bag_weight_kg;

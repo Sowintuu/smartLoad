@@ -25,6 +25,14 @@ struct sl_adapter {
                       double *fuel_kg, double *payload_kg);
     void (*write_load)(sl_adapter *ad, const sl_layout *layout,
                        const double *fuel_kg, double payload_kg);
+    /* Shows chocks / GPU in the aircraft. 0 = done, -1 = not supported. */
+    int (*set_chocks)(sl_adapter *ad, int on);
+    int (*set_gpu)(sl_adapter *ad, int on);
+    /* EXT PWR switch in the cockpit: 1 on, 0 off, -1 unknown. */
+    int (*ext_pwr_switch)(sl_adapter *ad);
+    /* Set by init: the aircraft shows chocks / GPU itself. */
+    int has_chocks;
+    int has_gpu;
     const sl_sim_io *sim;
     void *priv;
 };

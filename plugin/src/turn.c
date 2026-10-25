@@ -343,8 +343,16 @@ const char *sl_turn_deboard(sl_turn *t, const sl_phase *phase)
     memset(target.cargo_kg, 0, sizeof(target.cargo_kg));
     sl_engine_set_target(e, &target, e->pax_weight_kg, e->bag_weight_kg);
     sl_engine_start(e, SL_OP_BIT(SL_OP_PAX) | SL_OP_BIT(SL_OP_CARGO));
-    t->has_sheet = 0;
-    t->sheet_pending = 0;
+    if (t->has_sheet
+        && (t->state == SL_STATE_PLANNED || t->state == SL_STATE_LOADING
+            || t->state == SL_STATE_PAUSED)) {
+        /* The loadsheet is for the next flight: keep it for afterwards. */
+        t->sheet_pending = 1;
+    } else {
+        /* The loadsheet of the flight that just ended. */
+        t->has_sheet = 0;
+        t->sheet_pending = 0;
+    }
     set_state(t, SL_STATE_UNLOADING);
     emit(t, SL_LOG_INFO, "UNLOADING_STARTED", "Deboarding started");
     if (t->time_factor == 0) {

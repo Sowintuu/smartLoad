@@ -169,20 +169,32 @@ static void test_full_turnaround(void)
     CHECK(t.state == SL_STATE_PLANNED);
     CHECK(sl_load_pax(&t.engine.target, l) == 50);
 
-    /* Deboarding: payload off, fuel stays, back to IDLE. */
+    /*
+     * Deboarding: payload off, fuel stays. The loadsheet of the next flight
+     * survives and is planned again afterwards.
+     */
     {
         double fuel = sl_load_fuel(&t.engine.current, l);
         CHECK(sl_turn_deboard(&t, &k_parked) == NULL);
         CHECK(t.state == SL_STATE_UNLOADING);
-        CHECK(!t.has_sheet);
-        tick_until(&t, &k_parked, 900.0, SL_STATE_IDLE);
-        CHECK(t.state == SL_STATE_IDLE);
+        CHECK(t.has_sheet && t.sheet_pending);
+        tick_until(&t, &k_parked, 900.0, SL_STATE_PLANNED);
+        CHECK(t.state == SL_STATE_PLANNED);
         CHECK(sl_load_payload(&t.engine.current, l, 84.0, 15.0) == 0.0);
         CHECK(fabs(sl_load_fuel(&t.engine.current, l) - fuel) < 0.01);
+        CHECK(sl_load_pax(&t.engine.target, l) == 50);
         CHECK(has_event(&log, "UNLOADING_COMPLETE"));
         CHECK(strcmp(sl_turn_deboard(&t, &k_parked),
                      "nothing_to_unload") == 0);
     }
+
+    /* After a loaded flight, deboarding drops the old loadsheet. */
+    sl_turn_set_time_factor(&t, 0);
+    CHECK(sl_turn_start(&t, SL_OPS_ALL, &k_parked) == NULL);
+    CHECK(t.state == SL_STATE_LOADED);
+    CHECK(sl_turn_deboard(&t, &k_parked) == NULL);
+    CHECK(!t.has_sheet);
+    CHECK(t.state == SL_STATE_IDLE);
 }
 
 static void test_instant_and_abort(void)
@@ -199,7 +211,9 @@ static void test_instant_and_abort(void)
     CHECK(sl_turn_start(&t, SL_OPS_ALL, &k_parked) == NULL);
     CHECK(t.state == SL_STATE_LOADED);
     CHECK(sl_load_pax(&t.engine.current, l) == 80);
-    CHECK(fabs(sl_load_fuel(&t.engine.current, l) - 4000.0) < 0.01);
+    CHECK(sl_load_fuel(&t.engine.current, l) >= 4000.0);
+    CHECK(sl_load_fuel(&t.engine.current, l)
+          <= 4000.0 + sl_engine_overfill_max(4000.0));
 
     /* Abort keeps the partial load. */
     sl_turn_set_time_factor(&t, 1);

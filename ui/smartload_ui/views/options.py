@@ -37,6 +37,10 @@ class OptionsView(QWidget):
         self.fuel_rate.setSingleStep(50)
         self.fuel_rate.setSuffix(" kg/min")
         self.pause_fuel = QCheckBox("Pause fuelling while engines run")
+        self.overfill = QCheckBox("Fuel slightly above the order")
+        self.overfill.setToolTip(
+            "Like a real fueler: up to 0.5 % of the uplift + 20 kg more "
+            "(max. 250 kg), never less than ordered")
         self.block_limits = QCheckBox("Block loading above weight limits")
         self.empty_on_load = QCheckBox("Empty aircraft when loaded")
         self.empty_on_load.setToolTip(
@@ -69,6 +73,7 @@ class OptionsView(QWidget):
             "long after the start")
         form.addRow("Fuel flow", self.fuel_rate)
         form.addRow(self.pause_fuel)
+        form.addRow(self.overfill)
         form.addRow(self.block_limits)
         form.addRow(self.empty_on_load)
         form.addRow(self.continue_paused)
@@ -89,6 +94,8 @@ class OptionsView(QWidget):
              self.fuel_rate.value),
             (self.pause_fuel, self.pause_fuel.toggled,
              "pause_fuel_engines_running", self.pause_fuel.isChecked),
+            (self.overfill, self.overfill.toggled, "fuel_overfill",
+             self.overfill.isChecked),
             (self.block_limits, self.block_limits.toggled,
              "block_above_limits", self.block_limits.isChecked),
             (self.empty_on_load, self.empty_on_load.toggled,
@@ -105,6 +112,33 @@ class OptionsView(QWidget):
                 {"loading": {k: g()}}))
         self.continue_paused.toggled.connect(
             lambda on: self._send({"continue_when_paused": on}))
+
+        auto_box = QGroupBox("Ground services")
+        auto_form = QFormLayout(auto_box)
+        self.auto_checks = {}
+        for key, text in (
+                ("arrival_chocks", "Chocks on arrival"),
+                ("arrival_gpu", "GPU on arrival"),
+                ("auto_deboard", "Deboard automatically after arrival"),
+                ("departure_gpu", "Remove GPU when EXT PWR is off"),
+                ("departure_chocks",
+                 "Remove chocks when the parking brake is set"),
+                ("remove_on_beacon", "Remove chocks and GPU at beacon on"),
+                ("session_start_ground_services",
+                 "Chocks and GPU when starting at a gate")):
+            check = QCheckBox(text)
+            check.toggled.connect(
+                lambda on, k=key: self._send({"auto": {k: on}}))
+            auto_form.addRow(check)
+            self.auto_checks[key] = check
+        self.deboard_delay = QSpinBox()
+        self.deboard_delay.setRange(0, 3600)
+        self.deboard_delay.setSingleStep(10)
+        self.deboard_delay.setSuffix(" s")
+        self.deboard_delay.valueChanged.connect(
+            lambda v: self._send({"auto": {"deboard_delay_s": v}}))
+        auto_form.addRow("Deboarding starts after", self.deboard_delay)
+        layout.addWidget(auto_box)
 
         ui_box = QGroupBox("Window options")
         ui_form = QFormLayout(ui_box)
@@ -132,7 +166,10 @@ class OptionsView(QWidget):
     def update_options(self, options):
         """Show the plugin's options (blocks signals while doing it)."""
         loading = options.get("loading") or {}
-        widgets = [b[0] for b in self.bindings] + [self.continue_paused]
+        autos = options.get("auto") or {}
+        widgets = ([b[0] for b in self.bindings]
+                   + [self.continue_paused, self.deboard_delay]
+                   + list(self.auto_checks.values()))
         for widget in widgets:
             widget.blockSignals(True)
         index = self.sequence.findData(loading.get("sequence"))
@@ -140,6 +177,7 @@ class OptionsView(QWidget):
             self.sequence.setCurrentIndex(index)
         for widget, key in ((self.fuel_with_pax, "fuel_with_pax"),
                             (self.pause_fuel, "pause_fuel_engines_running"),
+                            (self.overfill, "fuel_overfill"),
                             (self.block_limits, "block_above_limits"),
                             (self.empty_on_load, "empty_payload_on_load")):
             widget.setChecked(bool(loading.get(key)))
@@ -152,6 +190,10 @@ class OptionsView(QWidget):
                 widget.setValue(loading[key])
         self.continue_paused.setChecked(
             bool(options.get("continue_when_paused")))
+        for key, check in self.auto_checks.items():
+            check.setChecked(bool(autos.get(key)))
+        if "deboard_delay_s" in autos:
+            self.deboard_delay.setValue(int(autos["deboard_delay_s"]))
         for widget in widgets:
             widget.blockSignals(False)
 

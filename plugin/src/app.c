@@ -7,6 +7,7 @@
 
 #include "adapter.h"
 #include "cJSON.h"
+#include "ground.h"
 #include "log.h"
 #include "net.h"
 #include "turn.h"
@@ -45,7 +46,9 @@ struct sl_app {
     int adapter_ok;
     sl_layout layout;
     sl_turn turn;
+    sl_ground ground;
     sl_phase phase;
+    int ext_pwr;  /* EXT PWR switch: -1 unknown */
     /* "flight" and "plan" objects of the loadsheet, echoed in the state */
     cJSON *sheet_flight;
     cJSON *sheet_plan;
@@ -173,6 +176,7 @@ static cJSON *aircraft_payload(const sl_app *app)
     cJSON *p = cJSON_CreateObject();
     cJSON *list;
     cJSON *limits;
+    cJSON *caps;
     int i;
 
     cJSON_AddStringToObject(p, "icao", app->aircraft.icao);
@@ -186,7 +190,11 @@ static cJSON *aircraft_payload(const sl_app *app)
     cJSON_AddBoolToObject(p, "supported", app->adapter_ok);
     /* Profiles arrive in M4. */
     cJSON_AddNullToObject(p, "profile");
-    cJSON_AddObjectToObject(p, "capabilities");
+    caps = cJSON_AddObjectToObject(p, "capabilities");
+    cJSON_AddBoolToObject(caps, "chocks_visible",
+                          app->adapter != NULL && app->adapter->has_chocks);
+    cJSON_AddBoolToObject(caps, "gpu_visible",
+                          app->adapter != NULL && app->adapter->has_gpu);
 
     list = cJSON_AddArrayToObject(p, "zones");
     for (i = 0; i < l->n_zones; i++) {
@@ -391,6 +399,47 @@ static cJSON *ops_json(const sl_app *app, double *eta_total)
     return ops;
 }
 
+static const char *pending_text(const sl_ground_item *item)
+{
+    return item->pending < 0 ? NULL : (item->pending ? "on" : "off");
+}
+
+static cJSON *ground_json(const sl_app *app)
+{
+    const sl_ground *g = &app->ground;
+    cJSON *o = cJSON_CreateObject();
+    int k;
+
+    for (k = 0; k < SL_GROUND_COUNT; k++) {
+        const sl_ground_item *item = &g->items[k];
+        const char *name = sl_ground_kind_name((sl_ground_kind)k);
+        char key[32];
+        cJSON_AddBoolToObject(o, name, item->on);
+        snprintf(key, sizeof(key), "%s_pending", name);
+        if (pending_text(item) != NULL) {
+            cJSON_AddStringToObject(o, key, pending_text(item));
+        } else {
+            cJSON_AddNullToObject(o, key);
+        }
+    }
+    if (app->ext_pwr >= 0) {
+        cJSON_AddBoolToObject(o, "ext_pwr", app->ext_pwr);
+    } else {
+        cJSON_AddNullToObject(o, "ext_pwr");
+    }
+    cJSON_AddBoolToObject(o, "departure_armed",
+                          sl_ground_departure_armed(g, app->turn.state));
+    cJSON_AddBoolToObject(o, "ready_for_departure", g->ready);
+    if (g->deboard_timer >= 0.0) {
+        cJSON_AddNumberToObject(o, "deboard_in_s",
+                                round(real_seconds(&app->turn,
+                                                   g->deboard_timer)));
+    } else {
+        cJSON_AddNullToObject(o, "deboard_in_s");
+    }
+    return o;
+}
+
 static cJSON *state_payload(const sl_app *app)
 {
     const sl_turn *t = &app->turn;
@@ -442,6 +491,7 @@ static cJSON *state_payload(const sl_app *app)
     cJSON_AddItemToObject(p, "limits",
                           limits_json(&lim, sl_turn_target_exceeded(t)));
 
+    cJSON_AddItemToObject(p, "ground", ground_json(app));
     ph = cJSON_AddObjectToObject(p, "phase");
     cJSON_AddBoolToObject(ph, "on_ground", app->phase.on_ground);
     cJSON_AddNumberToObject(
@@ -492,6 +542,22 @@ static void write_load(sl_app *app)
     e->load_changed = 0;
 }
 
+/* Shows changed chocks / GPU in the aircraft. */
+static void write_ground(sl_app *app)
+{
+    sl_ground *g = &app->ground;
+
+    if (!g->changed) {
+        return;
+    }
+    g->changed = 0;
+    if (!app->adapter_ok) {
+        return;
+    }
+    app->adapter->set_chocks(app->adapter, g->items[SL_GROUND_CHOCKS].on);
+    app->adapter->set_gpu(app->adapter, g->items[SL_GROUND_GPU].on);
+}
+
 static void setup_aircraft(sl_app *app)
 {
     double fuel[SL_MAX_TANKS] = {0};
@@ -512,6 +578,9 @@ static void setup_aircraft(sl_app *app)
     sl_turn_init(&app->turn, &app->layout, &app->cfg.turn,
                  (unsigned long long)time(NULL), on_event, app);
     sl_turn_set_time_factor(&app->turn, 1);
+    sl_ground_init(&app->ground, &app->cfg.ground,
+                   (unsigned long long)time(NULL) + 1, on_event, app);
+    app->ext_pwr = -1;
     memset(&app->phase, 0, sizeof(app->phase));
     memset(&current, 0, sizeof(current));
     if (!app->adapter_ok) {
@@ -538,6 +607,9 @@ static void setup_aircraft(sl_app *app)
     app->turn.engine.bag_weight_kg = app->cfg.default_bag_weight_kg;
     sl_turn_reset(&app->turn, &current, &app->phase);
     write_load(app);
+    sl_ground_reset(&app->ground, app->turn.state, &app->phase);
+    write_ground(app);
+    app->ext_pwr = app->adapter->ext_pwr_switch(app->adapter);
 }
 
 /* ---- client table ------------------------------------------------------- */
@@ -795,6 +867,7 @@ static const char *turn_error_text(const char *code)
         {"invalid_state", "Not possible in the current state"},
         {"limit_exceeded",
          "The planned load is above a weight limit (see warnings)"},
+        {"aircraft_not_supported", "This aircraft cannot be loaded"},
     };
     size_t i;
 
@@ -853,11 +926,33 @@ static void handle_set_options(sl_app *app, int client_id,
     cfg.log_level = app->cfg.log_level;
     app->cfg = cfg;
     sl_turn_set_options(&app->turn, &cfg.turn);
+    app->ground.opt = cfg.ground;
     if (app->cfg_path[0] != '\0') {
         sl_config_save(&app->cfg, app->cfg_path);
     }
     send_ack(app, client_id, req_id, "set_options");
     broadcast_msg(app, "options", sl_config_options_json(&app->cfg));
+}
+
+static const char *set_ground(sl_app *app, sl_ground_kind kind, int on)
+{
+    if (on && (!app->phase.on_ground
+               || app->turn.state == SL_STATE_DEPARTED)) {
+        return "not_on_ground";
+    }
+    sl_ground_set(&app->ground, kind, on);
+    write_ground(app);
+    return NULL;
+}
+
+static const char *ready_for_departure(sl_app *app)
+{
+    if (app->turn.state == SL_STATE_DEPARTED
+        || app->turn.state == SL_STATE_UNLOADING) {
+        return "invalid_state";
+    }
+    sl_ground_ready(&app->ground);
+    return NULL;
 }
 
 /* Runs a command that needs a supported aircraft. */
@@ -901,6 +996,25 @@ static void handle_command(sl_app *app, int client_id, const cJSON *req_id,
         err = sl_turn_deboard(&app->turn, &app->phase);
     } else if (strcmp(type, "instant") == 0) {
         err = sl_turn_finish_now(&app->turn);
+    } else if (strcmp(type, "ground") == 0) {
+        const cJSON *chocks = cJSON_GetObjectItemCaseSensitive(payload,
+                                                               "chocks");
+        const cJSON *gpu = cJSON_GetObjectItemCaseSensitive(payload, "gpu");
+        if ((chocks == NULL && gpu == NULL)
+            || (chocks != NULL && !cJSON_IsBool(chocks))
+            || (gpu != NULL && !cJSON_IsBool(gpu))) {
+            send_error(app, client_id, req_id, "bad_value",
+                       "'chocks' and/or 'gpu' must be true or false");
+            return;
+        }
+        if (chocks != NULL) {
+            err = set_ground(app, SL_GROUND_CHOCKS, cJSON_IsTrue(chocks));
+        }
+        if (err == NULL && gpu != NULL) {
+            err = set_ground(app, SL_GROUND_GPU, cJSON_IsTrue(gpu));
+        }
+    } else if (strcmp(type, "ready_for_departure") == 0) {
+        err = ready_for_departure(app);
     } else if (strcmp(type, "set_time_factor") == 0) {
         const cJSON *f = cJSON_GetObjectItemCaseSensitive(payload, "factor");
         int v = cJSON_IsNumber(f) ? f->valueint : -1;
@@ -926,12 +1040,12 @@ static void handle_command(sl_app *app, int client_id, const cJSON *req_id,
 
 static const char *const k_command_types[] = {
     "set_loadsheet", "start", "pause", "resume", "abort", "deboard",
-    "instant", "set_time_factor", NULL
+    "instant", "set_time_factor", "ground", "ready_for_departure", NULL
 };
 
 /* Message types of later milestones; answered with not_implemented. */
 static const char *const k_planned_types[] = {
-    "ground", "ready_for_departure", "probe", "export_profile", NULL
+    "probe", "export_profile", NULL
 };
 
 static int in_list(const char *const *list, const char *type)
@@ -1043,6 +1157,40 @@ void sl_app_destroy(sl_app *app)
     free(app);
 }
 
+/* Ground crew time: scaled like loading; < 0 = instant. */
+static double ground_dt(const sl_app *app, double dt, int paused)
+{
+    if (paused && !app->cfg.turn.continue_when_paused) {
+        return 0.0;
+    }
+    if (app->turn.time_factor == 0) {
+        return -1.0;
+    }
+    return dt * app->turn.time_factor;
+}
+
+static void update_ground(sl_app *app, double dt, int paused)
+{
+    const sl_engine *e = &app->turn.engine;
+    sl_ground_inputs in;
+    int result;
+
+    app->ext_pwr = app->adapter->ext_pwr_switch(app->adapter);
+    in.state = app->turn.state;
+    in.phase = app->phase;
+    in.ext_pwr = app->ext_pwr;
+    in.has_payload =
+        sl_load_payload(&e->current, &e->layout, 1.0, 1.0) > 0.0;
+    result = sl_ground_step(&app->ground, ground_dt(app, dt, paused), &in);
+    if (result & SL_GROUND_DEBOARD_NOW) {
+        const char *err = sl_turn_deboard(&app->turn, &app->phase);
+        if (err != NULL) {
+            SL_WARN("automatic deboarding not possible: %s", err);
+        }
+    }
+    write_ground(app);
+}
+
 static void update_sim(sl_app *app, double dt)
 {
     double fuel[SL_MAX_TANKS] = {0};
@@ -1058,6 +1206,7 @@ static void update_sim(sl_app *app, double dt)
     app->adapter->read_load(app->adapter, &app->layout, fuel, &payload);
     sl_turn_sync_fuel(&app->turn, fuel);
     sl_turn_tick(&app->turn, dt, &app->phase, paused);
+    update_ground(app, dt, paused);
     if (app->turn.engine.load_changed) {
         write_load(app);
     }
@@ -1097,6 +1246,115 @@ void sl_app_aircraft_changed(sl_app *app)
     setup_aircraft(app);
     broadcast_msg(app, "aircraft", aircraft_payload(app));
     broadcast_state(app);
+}
+
+/* ---- X-Plane commands and datarefs ------------------------------------- */
+
+static const struct {
+    const char *name;
+    const char *description;
+} k_commands[SL_CMD_COUNT] = {
+    {"smartLoad/start", "Start loading"},
+    {"smartLoad/pause_toggle", "Pause / resume loading"},
+    {"smartLoad/deboard", "Deboard"},
+    {"smartLoad/instant", "Finish loading now"},
+    {"smartLoad/chocks_toggle", "Place / remove chocks"},
+    {"smartLoad/gpu_toggle", "Connect / disconnect GPU"},
+    {"smartLoad/ready_for_departure", "Ready for departure"},
+};
+
+const char *sl_command_name(sl_command cmd)
+{
+    return cmd < SL_CMD_COUNT ? k_commands[cmd].name : "";
+}
+
+const char *sl_command_description(sl_command cmd)
+{
+    return cmd < SL_CMD_COUNT ? k_commands[cmd].description : "";
+}
+
+void sl_app_run_command(sl_app *app, sl_command cmd)
+{
+    const sl_ground *g = &app->ground;
+    const char *err = NULL;
+
+    if (cmd >= SL_CMD_COUNT) {
+        return;
+    }
+    if (!app->adapter_ok) {
+        err = "aircraft_not_supported";
+    } else {
+        switch (cmd) {
+        case SL_CMD_START:
+            err = sl_turn_start(&app->turn, SL_OPS_ALL, &app->phase);
+            break;
+        case SL_CMD_PAUSE_TOGGLE:
+            err = sl_turn_paused(&app->turn) ? sl_turn_resume(&app->turn)
+                                             : sl_turn_pause(&app->turn);
+            break;
+        case SL_CMD_DEBOARD:
+            err = sl_turn_deboard(&app->turn, &app->phase);
+            break;
+        case SL_CMD_INSTANT:
+            err = sl_turn_finish_now(&app->turn);
+            break;
+        case SL_CMD_CHOCKS_TOGGLE:
+            err = set_ground(app, SL_GROUND_CHOCKS,
+                             !g->items[SL_GROUND_CHOCKS].on);
+            break;
+        case SL_CMD_GPU_TOGGLE:
+            err = set_ground(app, SL_GROUND_GPU, !g->items[SL_GROUND_GPU].on);
+            break;
+        case SL_CMD_READY:
+            err = ready_for_departure(app);
+            break;
+        default:
+            break;
+        }
+    }
+    if (err != NULL) {
+        char text[256];
+        snprintf(text, sizeof(text), "%s: %s", k_commands[cmd].description,
+                 turn_error_text(err));
+        SL_WARN("command %s: %s", k_commands[cmd].name, err);
+        on_event(app, SL_LOG_WARN, "COMMAND_FAILED", text);
+        return;
+    }
+    if (app->turn.engine.load_changed) {
+        write_load(app);
+    }
+    broadcast_state(app);
+}
+
+void sl_app_status(const sl_app *app, sl_status *out)
+{
+    const sl_engine *e = &app->turn.engine;
+    const sl_layout *l = &e->layout;
+    double sum = 0.0;
+    int n = 0;
+    int k;
+
+    memset(out, 0, sizeof(*out));
+    out->state = (int)app->turn.state;
+    out->pax_on_board = sl_load_pax(&e->current, l);
+    out->pax_target = sl_load_pax(&e->target, l);
+    out->cargo_kg = (float)(sl_load_cargo(&e->current, l)
+                            + sl_load_bags(&e->current, l)
+                                  * e->bag_weight_kg);
+    out->fuel_target_kg = (float)sl_load_fuel(&e->target, l);
+    for (k = 0; k < SL_OP_COUNT; k++) {
+        if (e->ops[k].status != SL_OP_IDLE) {
+            sum += sl_engine_progress(e, (sl_op_kind)k);
+            n++;
+        }
+    }
+    if (n > 0) {
+        out->progress = (float)(sum / n);
+    } else {
+        out->progress = app->turn.state == SL_STATE_LOADED ? 1.0f : 0.0f;
+    }
+    out->chocks = app->ground.items[SL_GROUND_CHOCKS].on;
+    out->gpu = app->ground.items[SL_GROUND_GPU].on;
 }
 
 uint16_t sl_app_port(const sl_app *app)

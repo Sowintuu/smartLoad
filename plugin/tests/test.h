@@ -25,6 +25,7 @@ typedef void (*sl_test_fn)(void);
 
 void test_config(void);
 void test_engine(void);
+void test_ground(void);
 void test_protocol(void);
 void test_turn(void);
 void test_app(void);

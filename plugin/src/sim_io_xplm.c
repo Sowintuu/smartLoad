@@ -93,6 +93,14 @@ static float xp_get_f(void *ctx, sl_dataref ref)
     return ref != NULL ? XPLMGetDataf(ref) : 0.0f;
 }
 
+static void xp_set_i(void *ctx, sl_dataref ref, int value)
+{
+    (void)ctx;
+    if (ref != NULL) {
+        XPLMSetDatai(ref, value);
+    }
+}
+
 static void xp_set_f(void *ctx, sl_dataref ref, float value)
 {
     (void)ctx;
@@ -151,6 +159,7 @@ sl_sim_io sl_sim_xplm_init(void)
     io.find = xp_find;
     io.get_i = xp_get_i;
     io.get_f = xp_get_f;
+    io.set_i = xp_set_i;
     io.set_f = xp_set_f;
     io.get_vf = xp_get_vf;
     io.get_vi = xp_get_vi;

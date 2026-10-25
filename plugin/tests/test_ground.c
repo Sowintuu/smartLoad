@@ -1,0 +1,235 @@
+/*
+ * smartLoad - realistic loading for X-Plane 12
+ * Copyright (C) 2026 smartLoad contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "test.h"
+
+#include "ground.h"
+
+#include <string.h>
+
+typedef struct events {
+    int n;
+    char codes[32][32];
+} events;
+
+static void on_event(void *user, sl_log_level level, const char *code,
+                     const char *message)
+{
+    events *ev = user;
+
+    (void)level;
+    (void)message;
+    if (ev->n < 32) {
+        strncpy(ev->codes[ev->n++], code, 31);
+    }
+}
+
+static int count(const events *ev, const char *code)
+{
+    int i;
+    int n = 0;
+
+    for (i = 0; i < ev->n; i++) {
+        n += strcmp(ev->codes[i], code) == 0;
+    }
+    return n;
+}
+
+static const sl_phase k_parked = {1, 0.0, 0, 1, 0};
+
+static void make_ground(sl_ground *g, events *ev, sl_state state)
+{
+    sl_ground_options opt;
+
+    memset(ev, 0, sizeof(*ev));
+    sl_ground_default_options(&opt);
+    sl_ground_init(g, &opt, 3, on_event, ev);
+    sl_ground_reset(g, state, &k_parked);
+}
+
+/* Steps for seconds at 10 Hz; returns the OR of all results. */
+static int run(sl_ground *g, sl_ground_inputs *in, double seconds)
+{
+    int result = 0;
+    double t;
+
+    for (t = 0.0; t < seconds; t += 0.1) {
+        result |= sl_ground_step(g, 0.1, in);
+    }
+    return result;
+}
+
+static sl_ground_inputs inputs(sl_state state, sl_phase phase, int ext_pwr)
+{
+    sl_ground_inputs in;
+
+    memset(&in, 0, sizeof(in));
+    in.state = state;
+    in.phase = phase;
+    in.ext_pwr = ext_pwr;
+    in.has_payload = 1;
+    return in;
+}
+
+static void test_session_and_manual(void)
+{
+    sl_ground g;
+    events ev;
+    sl_ground_inputs in = inputs(SL_STATE_IDLE, k_parked, 1);
+
+    make_ground(&g, &ev, SL_STATE_IDLE);
+    CHECK(g.items[SL_GROUND_CHOCKS].on && g.items[SL_GROUND_GPU].on);
+    CHECK(g.changed);
+
+    /* Starting in the air: nothing in place. */
+    make_ground(&g, &ev, SL_STATE_DEPARTED);
+    CHECK(!g.items[SL_GROUND_CHOCKS].on && !g.items[SL_GROUND_GPU].on);
+
+    make_ground(&g, &ev, SL_STATE_IDLE);
+    g.changed = 0;
+    sl_ground_set(&g, SL_GROUND_GPU, 0);
+    CHECK(!g.items[SL_GROUND_GPU].on && g.changed);
+    CHECK(count(&ev, "GPU_DISCONNECTED") == 1);
+    sl_ground_set(&g, SL_GROUND_GPU, 0);
+    CHECK(count(&ev, "GPU_DISCONNECTED") == 1);
+    run(&g, &in, 5.0);
+    CHECK(g.items[SL_GROUND_CHOCKS].on);
+}
+
+static void test_departure_rules(void)
+{
+    sl_ground g;
+    events ev;
+    sl_phase phase = k_parked;
+    sl_ground_inputs in;
+
+    make_ground(&g, &ev, SL_STATE_IDLE);
+    /* Not armed yet (PLANNED): brake and EXT PWR do nothing. */
+    phase.parking_brake = 0;
+    in = inputs(SL_STATE_PLANNED, phase, 1);
+    run(&g, &in, 1.0);
+    in.phase.parking_brake = 1;
+    in.ext_pwr = 0;
+    run(&g, &in, 60.0);
+    CHECK(g.items[SL_GROUND_CHOCKS].on && g.items[SL_GROUND_GPU].on);
+
+    /* LOADED arms the rules: EXT PWR off -> GPU off after 5-15 s. */
+    in = inputs(SL_STATE_LOADED, k_parked, 1);
+    run(&g, &in, 1.0);
+    in.ext_pwr = 0;
+    run(&g, &in, 4.0);
+    CHECK(g.items[SL_GROUND_GPU].on);
+    run(&g, &in, 12.0);
+    CHECK(!g.items[SL_GROUND_GPU].on);
+
+    /* Brake released, then set again -> chocks off after 10-30 s. */
+    in.phase.parking_brake = 0;
+    run(&g, &in, 60.0);
+    CHECK(g.items[SL_GROUND_CHOCKS].on);
+    in.phase.parking_brake = 1;
+    run(&g, &in, 9.0);
+    CHECK(g.items[SL_GROUND_CHOCKS].on);
+    run(&g, &in, 22.0);
+    CHECK(!g.items[SL_GROUND_CHOCKS].on);
+    CHECK(count(&ev, "CHOCKS_OFF") == 1);
+}
+
+static void test_beacon_and_ready(void)
+{
+    sl_ground g;
+    events ev;
+    sl_ground_inputs in;
+
+    /* Beacon on removes both, in any state on the ground. */
+    make_ground(&g, &ev, SL_STATE_IDLE);
+    in = inputs(SL_STATE_PLANNED, k_parked, 1);
+    run(&g, &in, 1.0);
+    in.phase.beacon = 1;
+    run(&g, &in, 4.0);
+    CHECK(g.items[SL_GROUND_CHOCKS].on);
+    run(&g, &in, 12.0);
+    CHECK(!g.items[SL_GROUND_CHOCKS].on && !g.items[SL_GROUND_GPU].on);
+
+    /* "Ready for departure" arms the rules before loading is done. */
+    make_ground(&g, &ev, SL_STATE_IDLE);
+    in = inputs(SL_STATE_PLANNED, k_parked, 1);
+    CHECK(!sl_ground_departure_armed(&g, SL_STATE_PLANNED));
+    sl_ground_ready(&g);
+    CHECK(sl_ground_departure_armed(&g, SL_STATE_PLANNED));
+    CHECK(count(&ev, "READY_FOR_DEPARTURE") == 1);
+    run(&g, &in, 1.0);
+    in.ext_pwr = 0;
+    run(&g, &in, 16.0);
+    CHECK(!g.items[SL_GROUND_GPU].on);
+
+    /* Options off: nothing happens. */
+    make_ground(&g, &ev, SL_STATE_IDLE);
+    g.opt.remove_on_beacon = 0;
+    in = inputs(SL_STATE_LOADED, k_parked, 1);
+    run(&g, &in, 1.0);
+    in.phase.beacon = 1;
+    run(&g, &in, 60.0);
+    CHECK(g.items[SL_GROUND_CHOCKS].on && g.items[SL_GROUND_GPU].on);
+}
+
+static void test_arrival(void)
+{
+    sl_ground g;
+    events ev;
+    sl_phase flying = {0, 100.0, 1, 0, 1};
+    sl_ground_inputs in;
+    int result;
+
+    make_ground(&g, &ev, SL_STATE_IDLE);
+    /* Departure with things attached: removed at once. */
+    in = inputs(SL_STATE_DEPARTED, flying, 0);
+    sl_ground_step(&g, 0.1, &in);
+    CHECK(!g.items[SL_GROUND_CHOCKS].on && !g.items[SL_GROUND_GPU].on);
+    CHECK(count(&ev, "GROUND_REMOVED") == 1);
+
+    /* Arrival: chocks after 10-30 s, GPU 20-60 s later, deboard at 60 s. */
+    in = inputs(SL_STATE_ARRIVED, k_parked, 0);
+    result = run(&g, &in, 9.0);
+    CHECK(!g.items[SL_GROUND_CHOCKS].on);
+    result |= run(&g, &in, 22.0);
+    CHECK(g.items[SL_GROUND_CHOCKS].on);
+    CHECK(!(result & SL_GROUND_DEBOARD_NOW));
+    result |= run(&g, &in, 30.0);
+    CHECK(result & SL_GROUND_DEBOARD_NOW);
+    result = run(&g, &in, 60.0);
+    CHECK(g.items[SL_GROUND_GPU].on);
+    CHECK(!(result & SL_GROUND_DEBOARD_NOW)); /* only once */
+
+    /* Pending loadsheet: PLANNED right after arrival still deboards. */
+    make_ground(&g, &ev, SL_STATE_DEPARTED);
+    in = inputs(SL_STATE_PLANNED, k_parked, 0);
+    CHECK(run(&g, &in, 61.0) & SL_GROUND_DEBOARD_NOW);
+
+    /* No payload or the user started something else: no deboarding. */
+    make_ground(&g, &ev, SL_STATE_DEPARTED);
+    in = inputs(SL_STATE_ARRIVED, k_parked, 0);
+    in.has_payload = 0;
+    CHECK(!(run(&g, &in, 61.0) & SL_GROUND_DEBOARD_NOW));
+    make_ground(&g, &ev, SL_STATE_DEPARTED);
+    in = inputs(SL_STATE_ARRIVED, k_parked, 0);
+    run(&g, &in, 10.0);
+    in.state = SL_STATE_UNLOADING;
+    CHECK(!(run(&g, &in, 61.0) & SL_GROUND_DEBOARD_NOW));
+
+    /* Instant (dt < 0): pending actions happen at once. */
+    make_ground(&g, &ev, SL_STATE_DEPARTED);
+    in = inputs(SL_STATE_ARRIVED, k_parked, 0);
+    result = sl_ground_step(&g, -1.0, &in);
+    CHECK(g.items[SL_GROUND_CHOCKS].on && g.items[SL_GROUND_GPU].on);
+    CHECK(result & SL_GROUND_DEBOARD_NOW);
+}
+
+void test_ground(void)
+{
+    test_session_and_manual();
+    test_departure_rules();
+    test_beacon_and_ready();
+    test_arrival();
+}

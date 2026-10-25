@@ -57,6 +57,8 @@ static void print_help(void)
           "  beacon 0|1    beacon light\n"
           "  pause 0|1     simulator pause\n"
           "  fuel <kg>     set the fuel of every tank (fuel burn)\n"
+          "  extpwr 0|1    EXT PWR switch in the cockpit (generic: gpu_on)\n"
+          "  cmd <name>    run an X-Plane command, e.g. cmd chocks_toggle\n"
           "  arrive        on ground, stopped, brake set, engines and\n"
           "                beacon off\n"
           "  depart        engines running, beacon on, brake released\n"
@@ -74,7 +76,8 @@ static void print_status(const sl_sim_mock *m)
 {
     fprintf(stderr,
             "ground %.0f, gs %.1f kt, engines %.0f, brake %.1f, beacon %.0f,"
-            " paused %d, fuel %.0f/%.0f/%.0f kg, payload %.0f kg\n",
+            " paused %d, fuel %.0f/%.0f/%.0f kg, payload %.0f kg,"
+            " gpu_on %.0f\n",
             sl_sim_mock_get(m, "sim/flightmodel/failures/onground_any", 0),
             sl_sim_mock_get(m, "sim/flightmodel/position/groundspeed", 0)
                 / 0.514444,
@@ -86,19 +89,53 @@ static void print_status(const sl_sim_mock *m)
             sl_sim_mock_get(m, "sim/flightmodel/weight/m_fuel", 0),
             sl_sim_mock_get(m, "sim/flightmodel/weight/m_fuel", 1),
             sl_sim_mock_get(m, "sim/flightmodel/weight/m_fuel", 2),
-            sl_sim_mock_get(m, "sim/flightmodel/weight/m_fixed", 0));
+            sl_sim_mock_get(m, "sim/flightmodel/weight/m_fixed", 0),
+            sl_sim_mock_get(m, "sim/cockpit/electrical/gpu_on", 0));
 }
 
-static void run_command(sl_sim_mock *mock, char *line)
+/* "cmd chocks_toggle" -> sl_command */
+static int run_app_command(sl_app *app, const char *name)
+{
+    char full[64];
+    int i;
+
+    snprintf(full, sizeof(full), "smartLoad/%s", name);
+    for (i = 0; i < SL_CMD_COUNT; i++) {
+        if (strcmp(full, sl_command_name((sl_command)i)) == 0) {
+            sl_app_run_command(app, (sl_command)i);
+            return 0;
+        }
+    }
+    fputs("commands:", stderr);
+    for (i = 0; i < SL_CMD_COUNT; i++) {
+        fprintf(stderr, " %s", sl_command_name((sl_command)i) + 10);
+    }
+    fputc('\n', stderr);
+    return -1;
+}
+
+static void run_command(sl_sim_mock *mock, sl_app *app, char *line)
 {
     char cmd[32];
+    char arg[48];
     double value = 0.0;
     int n = sscanf(line, "%31s %lf", cmd, &value);
 
     if (n < 1) {
         return;
     }
-    if (strcmp(cmd, "engines") == 0 && n == 2) {
+    if (strcmp(cmd, "cmd") == 0) {
+        if (sscanf(line, "%31s %47s", cmd, arg) == 2) {
+            run_app_command(app, arg);
+        } else {
+            run_app_command(app, "");
+        }
+        return;
+    }
+    if (strcmp(cmd, "extpwr") == 0 && n == 2) {
+        sl_sim_mock_set(mock, "sim/cockpit/electrical/gpu_on", 0,
+                        (float)value);
+    } else if (strcmp(cmd, "engines") == 0 && n == 2) {
         set_engines(mock, (float)value);
     } else if (strcmp(cmd, "gs") == 0 && n == 2) {
         sl_sim_mock_set(mock, "sim/flightmodel/position/groundspeed", 0,
@@ -142,7 +179,7 @@ static void run_command(sl_sim_mock *mock, char *line)
 }
 
 /* Reads complete lines from non-blocking stdin. */
-static void poll_stdin(sl_sim_mock *mock)
+static void poll_stdin(sl_sim_mock *mock, sl_app *app)
 {
     static char buf[256];
     static size_t len;
@@ -154,7 +191,7 @@ static void poll_stdin(sl_sim_mock *mock)
         buf[len] = '\0';
         while ((nl = strchr(buf, '\n')) != NULL) {
             *nl = '\0';
-            run_command(mock, buf);
+            run_command(mock, app, buf);
             len -= (size_t)(nl + 1 - buf);
             memmove(buf, nl + 1, len + 1);
         }
@@ -208,7 +245,7 @@ int main(int argc, char **argv)
         double t;
 
         nanosleep(&delay, NULL);
-        poll_stdin(&mock);
+        poll_stdin(&mock, app);
         t = now_s();
         mock.time += t - last;
         sl_app_tick(app, t - last);

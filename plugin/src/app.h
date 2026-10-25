@@ -38,6 +38,38 @@ void sl_app_tick(sl_app *app, double dt);
 /* The user aircraft was (re)loaded. */
 void sl_app_aircraft_changed(sl_app *app);
 
+/* Commands for X-Plane key bindings and the menu (docs/SPEC.md, 5.4). */
+typedef enum sl_command {
+    SL_CMD_START = 0,
+    SL_CMD_PAUSE_TOGGLE,
+    SL_CMD_DEBOARD,
+    SL_CMD_INSTANT,
+    SL_CMD_CHOCKS_TOGGLE,
+    SL_CMD_GPU_TOGGLE,
+    SL_CMD_READY,
+    SL_CMD_COUNT
+} sl_command;
+
+/* "smartLoad/start", ... */
+const char *sl_command_name(sl_command cmd);
+const char *sl_command_description(sl_command cmd);
+/* Runs a command; problems are reported as warning events. */
+void sl_app_run_command(sl_app *app, sl_command cmd);
+
+/* Values published as datarefs (docs/SPEC.md, 5.5). */
+typedef struct sl_status {
+    int state;           /* sl_state */
+    int pax_on_board;
+    int pax_target;
+    float cargo_kg;      /* bags and freight on board */
+    float fuel_target_kg;
+    float progress;      /* 0..1 */
+    int chocks;
+    int gpu;
+} sl_status;
+
+void sl_app_status(const sl_app *app, sl_status *out);
+
 /* Port the server listens on, 0 if it is not running. */
 uint16_t sl_app_port(const sl_app *app);
 

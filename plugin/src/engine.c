@@ -15,6 +15,9 @@
 #define FUEL_TAPER_MIN 0.3
 #define BAGS_CHECKED_IN 0.85 /* share of bags available before boarding */
 #define NOISE_PERIOD_S 60.0
+#define OVERFILL_SHARE 0.005  /* of the uplift */
+#define OVERFILL_BASE_KG 20.0
+#define OVERFILL_MAX_KG 250.0
 
 static const char *const k_blocked_moving = "aircraft moving";
 static const char *const k_blocked_engines = "engines running";
@@ -36,6 +39,7 @@ void sl_engine_default_options(sl_engine_options *opt)
     opt->cargo_setup_s = 60.0;
     opt->fuel_setup_s = 90.0;
     opt->block_fuel_engines = 1;
+    opt->fuel_overfill = 1;
 }
 
 const char *sl_op_kind_name(sl_op_kind kind)
@@ -89,10 +93,57 @@ static double freight_diff(const sl_engine *e)
            - sl_load_cargo(&e->current, &e->layout);
 }
 
+static double goal_fuel(const sl_engine *e)
+{
+    double sum = 0.0;
+    int i;
+
+    for (i = 0; i < e->layout.n_tanks; i++) {
+        sum += e->fuel_goal[i];
+    }
+    return sum;
+}
+
 static double fuel_diff(const sl_engine *e)
 {
-    return sl_load_fuel(&e->target, &e->layout)
-           - sl_load_fuel(&e->current, &e->layout);
+    return goal_fuel(e) - sl_load_fuel(&e->current, &e->layout);
+}
+
+double sl_engine_overfill_max(double uplift_kg)
+{
+    double max = OVERFILL_SHARE * uplift_kg + OVERFILL_BASE_KG;
+
+    return max > OVERFILL_MAX_KG ? OVERFILL_MAX_KG : max;
+}
+
+/* Fuel goal = target, plus the overfill distributed like normal fuel. */
+static void update_fuel_goal(sl_engine *e)
+{
+    int i;
+
+    if (e->fuel_extra <= 0.0) {
+        for (i = 0; i < SL_MAX_TANKS; i++) {
+            e->fuel_goal[i] = e->target.fuel_kg[i];
+        }
+        return;
+    }
+    sl_load_distribute_fuel(sl_load_fuel(&e->target, &e->layout)
+                                + e->fuel_extra,
+                            &e->layout, e->fuel_goal);
+}
+
+/* Draws the overfill when fuel will be added, else none. */
+static void draw_overfill(sl_engine *e)
+{
+    double uplift = sl_load_fuel(&e->target, &e->layout)
+                    - sl_load_fuel(&e->current, &e->layout);
+
+    e->fuel_extra = 0.0;
+    if (e->opt.fuel_overfill && uplift >= FUEL_EPS_KG) {
+        e->fuel_extra =
+            sl_rng_range(&e->rng, 0.2, 1.0) * sl_engine_overfill_max(uplift);
+    }
+    update_fuel_goal(e);
 }
 
 double sl_engine_remaining(const sl_engine *e, sl_op_kind kind)
@@ -141,7 +192,7 @@ static void snap(sl_engine *e, sl_op_kind kind)
                sizeof(e->current.cargo_kg));
         break;
     case SL_OP_FUEL:
-        memcpy(e->current.fuel_kg, e->target.fuel_kg,
+        memcpy(e->current.fuel_kg, e->fuel_goal,
                sizeof(e->current.fuel_kg));
         break;
     default:
@@ -184,6 +235,7 @@ void sl_engine_init(sl_engine *e, const sl_layout *layout,
     e->bag_weight_kg = 15.0;
     e->freight_noise = 1.0;
     sl_rng_seed(&e->rng, seed);
+    update_fuel_goal(e);
 }
 
 void sl_engine_set_current(sl_engine *e, const sl_load *current)
@@ -207,6 +259,23 @@ void sl_engine_set_target(sl_engine *e, const sl_load *target,
     e->target = *target;
     e->pax_weight_kg = pax_weight_kg;
     e->bag_weight_kg = bag_weight_kg;
+    {
+        /* Keep the overfill of a running fuelling, redraw otherwise. */
+        sl_op_status fs = e->ops[SL_OP_FUEL].status;
+        double uplift = sl_load_fuel(target, &e->layout)
+                        - sl_load_fuel(&e->current, &e->layout);
+        if (fs == SL_OP_IDLE) {
+            e->fuel_extra = 0.0;
+            update_fuel_goal(e);
+        } else if (uplift < FUEL_EPS_KG) {
+            e->fuel_extra = 0.0;
+            update_fuel_goal(e);
+        } else if (e->fuel_extra <= 0.0 || fs == SL_OP_DONE) {
+            draw_overfill(e);
+        } else {
+            update_fuel_goal(e);
+        }
+    }
     for (k = 0; k < SL_OP_COUNT; k++) {
         sl_op *op = &e->ops[k];
         int old_direction = op->direction;
@@ -237,6 +306,12 @@ void sl_engine_start(sl_engine *e, int mask)
     e->active = 1;
     e->paused = 0;
     e->run_time = 0.0;
+    if (mask & SL_OP_BIT(SL_OP_FUEL)) {
+        draw_overfill(e);
+    } else {
+        e->fuel_extra = 0.0;
+        update_fuel_goal(e);
+    }
     for (k = 0; k < SL_OP_COUNT; k++) {
         sl_op *op = &e->ops[k];
         memset(op, 0, sizeof(*op));
@@ -552,7 +627,7 @@ static void move_fuel(sl_engine *e, double amount, int direction)
         double need_sum = 0.0;
         double take;
         for (i = 0; i < e->layout.n_tanks; i++) {
-            double need = (e->target.fuel_kg[i] - e->current.fuel_kg[i])
+            double need = (e->fuel_goal[i] - e->current.fuel_kg[i])
                           * direction;
             if (e->layout.tanks[i].step == step && need > 0.0) {
                 need_sum += need;
@@ -563,7 +638,7 @@ static void move_fuel(sl_engine *e, double amount, int direction)
         }
         take = amount < need_sum ? amount : need_sum;
         for (i = 0; i < e->layout.n_tanks; i++) {
-            double need = (e->target.fuel_kg[i] - e->current.fuel_kg[i])
+            double need = (e->fuel_goal[i] - e->current.fuel_kg[i])
                           * direction;
             if (e->layout.tanks[i].step == step && need > 0.0) {
                 e->current.fuel_kg[i] += direction * take * need / need_sum;

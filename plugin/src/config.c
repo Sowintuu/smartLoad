@@ -34,6 +34,7 @@ void sl_config_defaults(sl_config *cfg)
     cfg->state_push_hz = 2.0;
     cfg->log_level = SL_LOG_INFO;
     sl_turn_default_options(&cfg->turn);
+    sl_ground_default_options(&cfg->ground);
     cfg->empty_payload_on_load = 1;
     cfg->default_pax_weight_kg = 84.0;
     cfg->default_bag_weight_kg = 15.0;
@@ -95,6 +96,7 @@ static int apply_loading(sl_config *cfg, const cJSON *obj)
     bad += get_bool(obj, "fuel_with_pax", &eng->fuel_with_pax);
     bad += get_bool(obj, "pause_fuel_engines_running",
                     &eng->block_fuel_engines);
+    bad += get_bool(obj, "fuel_overfill", &eng->fuel_overfill);
     bad += get_bool(obj, "block_above_limits",
                     &cfg->turn.block_above_limits);
     bad += get_number(obj, "boarding_delay_min", 0.0, 120.0, 60.0,
@@ -109,6 +111,25 @@ static int apply_loading(sl_config *cfg, const cJSON *obj)
                       &cfg->default_bag_weight_kg);
     bad += get_number(obj, "bags_per_pax", 0.0, 5.0, 1.0,
                       &cfg->bags_per_pax);
+    return bad;
+}
+
+static int apply_auto(sl_config *cfg, const cJSON *obj)
+{
+    sl_ground_options *g = &cfg->ground;
+    int bad = 0;
+
+    bad += get_bool(obj, "arrival_chocks", &g->arrival_chocks);
+    bad += get_bool(obj, "arrival_gpu", &g->arrival_gpu);
+    bad += get_bool(obj, "auto_deboard", &g->auto_deboard);
+    bad += get_number(obj, "deboard_delay_s", 0.0, 3600.0, 1.0,
+                      &g->deboard_delay_s);
+    bad += get_number(obj, "arrival_debounce_s", 1.0, 120.0, 1.0,
+                      &cfg->turn.arrival_debounce_s);
+    bad += get_bool(obj, "departure_gpu", &g->departure_gpu);
+    bad += get_bool(obj, "departure_chocks", &g->departure_chocks);
+    bad += get_bool(obj, "remove_on_beacon", &g->remove_on_beacon);
+    bad += get_bool(obj, "session_start_ground_services", &g->session_start);
     return bad;
 }
 
@@ -150,6 +171,15 @@ int sl_config_apply(sl_config *cfg, const cJSON *json)
             bad++;
         }
     }
+    item = cJSON_GetObjectItemCaseSensitive(json, "auto");
+    if (item != NULL) {
+        if (cJSON_IsObject(item)) {
+            bad += apply_auto(cfg, item);
+        } else {
+            SL_WARN("config: 'auto' must be an object");
+            bad++;
+        }
+    }
     return bad;
 }
 
@@ -165,8 +195,10 @@ int sl_config_parse(sl_config *cfg, const char *json_text)
 cJSON *sl_config_options_json(const sl_config *cfg)
 {
     const sl_engine_options *eng = &cfg->turn.engine;
+    const sl_ground_options *g = &cfg->ground;
     cJSON *root = cJSON_CreateObject();
     cJSON *loading = cJSON_AddObjectToObject(root, "loading");
+    cJSON *autos = cJSON_AddObjectToObject(root, "auto");
 
     cJSON_AddBoolToObject(root, "continue_when_paused",
                           cfg->turn.continue_when_paused);
@@ -175,6 +207,7 @@ cJSON *sl_config_options_json(const sl_config *cfg)
     cJSON_AddBoolToObject(loading, "fuel_with_pax", eng->fuel_with_pax);
     cJSON_AddBoolToObject(loading, "pause_fuel_engines_running",
                           eng->block_fuel_engines);
+    cJSON_AddBoolToObject(loading, "fuel_overfill", eng->fuel_overfill);
     cJSON_AddBoolToObject(loading, "block_above_limits",
                           cfg->turn.block_above_limits);
     cJSON_AddNumberToObject(loading, "boarding_delay_min",
@@ -188,6 +221,18 @@ cJSON *sl_config_options_json(const sl_config *cfg)
     cJSON_AddNumberToObject(loading, "default_bag_weight_kg",
                             cfg->default_bag_weight_kg);
     cJSON_AddNumberToObject(loading, "bags_per_pax", cfg->bags_per_pax);
+
+    cJSON_AddBoolToObject(autos, "arrival_chocks", g->arrival_chocks);
+    cJSON_AddBoolToObject(autos, "arrival_gpu", g->arrival_gpu);
+    cJSON_AddBoolToObject(autos, "auto_deboard", g->auto_deboard);
+    cJSON_AddNumberToObject(autos, "deboard_delay_s", g->deboard_delay_s);
+    cJSON_AddNumberToObject(autos, "arrival_debounce_s",
+                            cfg->turn.arrival_debounce_s);
+    cJSON_AddBoolToObject(autos, "departure_gpu", g->departure_gpu);
+    cJSON_AddBoolToObject(autos, "departure_chocks", g->departure_chocks);
+    cJSON_AddBoolToObject(autos, "remove_on_beacon", g->remove_on_beacon);
+    cJSON_AddBoolToObject(autos, "session_start_ground_services",
+                          g->session_start);
     return root;
 }
 

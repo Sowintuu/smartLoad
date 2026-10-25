@@ -24,6 +24,7 @@ int main(void)
     } tests[] = {
         {"config", test_config},
         {"engine", test_engine},
+        {"ground", test_ground},
         {"protocol", test_protocol},
         {"turn", test_turn},
         {"app", test_app},

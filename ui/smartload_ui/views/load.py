@@ -182,6 +182,32 @@ class LoadView(QWidget):
         controls.addWidget(self.loadsheet_button, 2, 2)
         layout.addLayout(controls)
 
+        ground_box = QGroupBox("Ground services")
+        grid = QGridLayout(ground_box)
+        self.chocks_label = QLabel()
+        self.gpu_label = QLabel()
+        self.chocks_button = QPushButton("Remove chocks")
+        self.chocks_button.clicked.connect(lambda: self._toggle_ground(
+            "chocks"))
+        self.gpu_button = QPushButton("Disconnect GPU")
+        self.gpu_button.clicked.connect(lambda: self._toggle_ground("gpu"))
+        self.ready_button = QPushButton("Ready for departure")
+        self.ready_button.setToolTip(
+            "Ground crew removes the GPU when EXT PWR is switched off and "
+            "the chocks when the parking brake is set (automatic once "
+            "loading is complete)")
+        self.ready_button.clicked.connect(
+            lambda: self._command("ready_for_departure",
+                                  what="Ready for departure"))
+        grid.addWidget(self.chocks_label, 0, 0)
+        grid.addWidget(self.chocks_button, 0, 1)
+        grid.addWidget(self.gpu_label, 1, 0)
+        grid.addWidget(self.gpu_button, 1, 1)
+        grid.addWidget(self.ready_button, 2, 0, 1, 2)
+        grid.setColumnStretch(0, 1)
+        self.standard_widgets.append(self.ready_button)
+        layout.addWidget(ground_box)
+
         progress_box = QGroupBox("Progress")
         grid = QGridLayout(progress_box)
         self.rows = {}
@@ -265,6 +291,7 @@ class LoadView(QWidget):
         self._fill_form(state.get("loadsheet"))
         self._update_buttons(connected, plugin_state, state)
         self._update_progress(state)
+        self._update_ground(connected, plugin_state, state)
         self._update_summary(state)
 
     # ---- SimBrief ---------------------------------------------------------
@@ -396,6 +423,44 @@ class LoadView(QWidget):
             self.factor_combo.setCurrentIndex(index)
             self.factor_combo.blockSignals(False)
 
+    def _update_ground(self, connected, plugin_state, state):
+        ground = state.get("ground") or {}
+        visible = self.aircraft.get("capabilities") or {}
+        for kind, label, button, texts, place in (
+                ("chocks", self.chocks_label, self.chocks_button,
+                 ("Chocks in place", "No chocks", "Placing chocks",
+                  "Removing chocks"), ("Place chocks", "Remove chocks")),
+                ("gpu", self.gpu_label, self.gpu_button,
+                 ("GPU connected", "No GPU", "Connecting GPU",
+                  "Disconnecting GPU"), ("Connect GPU", "Disconnect GPU"))):
+            on = bool(ground.get(kind))
+            pending = ground.get(f"{kind}_pending")
+            if not state:
+                text = "-"
+            elif pending == "on":
+                text = texts[2] + "..."
+            elif pending == "off":
+                text = texts[3] + "..."
+            else:
+                text = texts[0] if on else texts[1]
+            hidden = state and not visible.get(f"{kind}_visible", True)
+            label.setToolTip("Not shown in this aircraft" if hidden else "")
+            label.setText(text)
+            button.setText(place[1] if on else place[0])
+            button.setEnabled(connected and (
+                on or plugin_state not in ("DEPARTED", None)))
+        armed = bool(ground.get("departure_armed"))
+        self.ready_button.setEnabled(
+            connected and not armed
+            and plugin_state in ("IDLE", "PLANNED", "LOADING", "PAUSED",
+                                 "ARRIVED"))
+        self.ready_button.setText("Departure rules active" if armed
+                                  else "Ready for departure")
+
+    def _toggle_ground(self, kind):
+        on = bool((self.state.get("ground") or {}).get(kind))
+        self._command("ground", {kind: not on}, what="Ground services")
+
     def _update_progress(self, state):
         units = self.settings.units
         ops = state.get("ops") or {}
@@ -446,6 +511,10 @@ class LoadView(QWidget):
             text += f" · {eta} left"
         if state.get("loadsheet_pending"):
             text += " · loadsheet saved for the next flight"
+        deboard_in = (state.get("ground") or {}).get("deboard_in_s")
+        if deboard_in is not None:
+            text += (" · deboarding in "
+                     f"{display.format_duration(deboard_in) or '0 s'}")
         self.state_label.setText(f"<b>{text}</b>")
 
         units = self.settings.units

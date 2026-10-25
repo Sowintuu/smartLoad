@@ -45,7 +45,8 @@ def test_instant_load_and_deboard(qapp, devhost, tmp_settings):
     current = view.state["current"]
     assert current["pax"] == 120
     assert current["bags"] == 120  # 1 bag per pax by default
-    assert abs(current["fuel_kg"] - 8000) < 1
+    # A little more than ordered, like a real fueler.
+    assert 8000 <= current["fuel_kg"] <= 8000 + 250
     assert view.rows["pax"][0].value() == 100
     assert view.rows["pax"][1].text() == "120 / 120"
     assert view.deboard_button.isEnabled()
@@ -211,4 +212,62 @@ def test_options_and_limits(qapp, devhost, tmp_settings):
     window.set_detail_level("simple")
     assert not window.details.isVisible()
     assert not view.taxi_spin.isVisible()
+    window.close()
+
+
+def ground(view):
+    return view.state.get("ground") or {}
+
+
+@requires_devhost
+def test_ground_services_turnaround(qapp, devhost, tmp_settings):
+    window = make_window(devhost.port, detail_level="standard")
+    view = window.view
+    assert wait_until(lambda: window.options_view.isEnabled())
+    # Session start at the gate: chocks and GPU in place.
+    assert ground(view).get("chocks") and ground(view).get("gpu")
+    assert view.chocks_label.text() == "Chocks in place"
+    assert view.chocks_button.text() == "Remove chocks"
+
+    view.chocks_button.click()
+    assert wait_until(lambda: not ground(view).get("chocks"))
+    assert view.chocks_button.text() == "Place chocks"
+    view.chocks_button.click()
+    assert wait_until(lambda: ground(view).get("chocks"))
+
+    # Shorter arrival detection for the test.
+    window.connection.send("set_options",
+                           {"auto": {"arrival_debounce_s": 1}})
+    assert wait_until(lambda: view.options.get("auto", {}).get(
+        "arrival_debounce_s") == 1)
+    assert window.options_view.auto_checks["auto_deboard"].isChecked()
+
+    view.pax_spin.setValue(40)
+    view.fuel_spin.set_kg(4000)
+    view.factor_combo.setCurrentIndex(view.factor_combo.findData(0))
+    assert wait_until(lambda: view.state.get("time_factor") == 0)
+    view.start_button.click()
+    assert wait_until(lambda: view.state.get("state") == "LOADED")
+    assert ground(view)["departure_armed"]
+    assert view.ready_button.text() == "Departure rules active"
+
+    # EXT PWR off -> GPU removed; beacon on -> chocks removed.
+    devhost.command("extpwr 0")
+    assert wait_until(lambda: not ground(view).get("gpu"))
+    devhost.command("beacon 1")
+    assert wait_until(lambda: not ground(view).get("chocks"))
+
+    devhost.command("depart")
+    assert wait_until(lambda: view.state.get("state") == "DEPARTED")
+    assert not view.chocks_button.isEnabled()
+
+    # Arrival: chocks, GPU and deboarding (instant time factor).
+    devhost.command("arrive")
+    assert wait_until(lambda: view.state.get("state") == "IDLE"
+                      and view.state["current"]["pax"] == 0, 15)
+    assert ground(view)["chocks"] and ground(view)["gpu"]
+    log = window.log_view.toPlainText()
+    for text in ("Aircraft arrived", "Chocks placed", "GPU connected",
+                 "Deboarding started"):
+        assert text in log
     window.close()

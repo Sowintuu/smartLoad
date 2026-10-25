@@ -47,6 +47,7 @@ typedef struct sl_engine_options {
     double cargo_setup_s;
     double fuel_setup_s;
     int block_fuel_engines;     /* no fuelling while engines run */
+    int fuel_overfill;          /* end slightly above the ordered fuel */
 } sl_engine_options;
 
 typedef struct sl_op {
@@ -77,6 +78,8 @@ typedef struct sl_engine {
     int paused;
     int load_changed;     /* set when current changed; caller clears */
     double run_time;      /* s since start, without pauses */
+    double fuel_extra;    /* overfill of this fuelling, kg */
+    double fuel_goal[SL_MAX_TANKS]; /* target fuel + overfill per tank */
     double freight_noise; /* rate factor, renewed every minute */
     double noise_left;
     sl_rng rng;
@@ -114,6 +117,12 @@ int sl_engine_finish(sl_engine *e);
 
 /* 1 if any op is waiting, in setup or running. */
 int sl_engine_busy(const sl_engine *e);
+
+/*
+ * Overfill for an uplift: random between 20 % and 100 % of
+ * 0.5 % of the uplift + 20 kg, at most 250 kg.
+ */
+double sl_engine_overfill_max(double uplift_kg);
 
 /* Remaining amount of an op: pax, kg (cargo incl. bags) or kg fuel. */
 double sl_engine_remaining(const sl_engine *e, sl_op_kind kind);

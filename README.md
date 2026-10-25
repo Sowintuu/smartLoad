@@ -5,9 +5,10 @@ X-Plane 12, with SimBrief import and automatic chocks / ground power handling.
 Priority aircraft: ToLiss A319 and A340-600; other aircraft via a generic
 adapter and JSON profiles.
 
-Status: **milestone M2** – real-time loading of passengers, bags, cargo and
+Status: **milestone M3** – real-time loading of passengers, bags, cargo and
 fuel for any aircraft (generic adapter), SimBrief import, weight limits,
-airline-style loadsheet, Simple and Standard view. Not yet tested inside
+airline-style loadsheet, chocks/GPU and automatic deboarding, X-Plane
+commands and datarefs, Simple and Standard view. Not yet tested inside
 X-Plane. See [docs/SPEC.md](docs/SPEC.md) for the full
 specification and the milestones.
 
@@ -60,6 +61,8 @@ change the simulated aircraft:
 | `engines 0\|1`, `brake 0\|1`, `beacon 0\|1`, `ground 0\|1` | single inputs |
 | `pause 0\|1` | simulator pause |
 | `fuel <kg>` | fuel of every tank (fuel burn) |
+| `extpwr 0\|1` | EXT PWR switch in the cockpit (generic aircraft: `gpu_on`) |
+| `cmd <name>` | run an X-Plane command, e.g. `cmd chocks_toggle`, `cmd start` |
 | `status`, `help` | show values / commands |
 
 `ui/tools/fake_plugin.py` is a pure-Python stand-in for the handshake only.

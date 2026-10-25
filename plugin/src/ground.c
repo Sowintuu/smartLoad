@@ -1,0 +1,247 @@
+/*
+ * smartLoad - realistic loading for X-Plane 12
+ * Copyright (C) 2026 smartLoad contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "ground.h"
+
+#include <string.h>
+
+/* Ground crew delays in seconds (min, max). */
+#define CHOCKS_ARRIVAL_S 10.0, 30.0
+#define GPU_ARRIVAL_S 20.0, 60.0
+#define CHOCKS_REMOVE_S 10.0, 30.0
+#define GPU_REMOVE_S 5.0, 15.0
+#define BEACON_REMOVE_S 5.0, 15.0
+
+static const char *const k_on_code[SL_GROUND_COUNT] = {"CHOCKS_ON",
+                                                       "GPU_CONNECTED"};
+static const char *const k_off_code[SL_GROUND_COUNT] = {"CHOCKS_OFF",
+                                                        "GPU_DISCONNECTED"};
+static const char *const k_on_text[SL_GROUND_COUNT] = {"Chocks placed",
+                                                       "GPU connected"};
+static const char *const k_off_text[SL_GROUND_COUNT] = {"Chocks removed",
+                                                        "GPU disconnected"};
+
+const char *sl_ground_kind_name(sl_ground_kind kind)
+{
+    return kind == SL_GROUND_CHOCKS ? "chocks" : "gpu";
+}
+
+void sl_ground_default_options(sl_ground_options *opt)
+{
+    opt->arrival_chocks = 1;
+    opt->arrival_gpu = 1;
+    opt->auto_deboard = 1;
+    opt->deboard_delay_s = 60.0;
+    opt->departure_gpu = 1;
+    opt->departure_chocks = 1;
+    opt->remove_on_beacon = 1;
+    opt->session_start = 1;
+}
+
+void sl_ground_init(sl_ground *g, const sl_ground_options *opt,
+                    unsigned long long seed, sl_event_cb on_event,
+                    void *user)
+{
+    int k;
+
+    memset(g, 0, sizeof(*g));
+    g->opt = *opt;
+    g->on_event = on_event;
+    g->user = user;
+    g->deboard_timer = -1.0;
+    g->last_ext_pwr = -1;
+    for (k = 0; k < SL_GROUND_COUNT; k++) {
+        g->items[k].pending = -1;
+    }
+    sl_rng_seed(&g->rng, seed);
+}
+
+static void emit(sl_ground *g, sl_log_level level, const char *code,
+                 const char *message)
+{
+    sl_log(level, "event %s: %s", code, message);
+    if (g->on_event != NULL) {
+        g->on_event(g->user, level, code, message);
+    }
+}
+
+static void apply(sl_ground *g, sl_ground_kind kind, int on)
+{
+    sl_ground_item *item = &g->items[kind];
+
+    item->pending = -1;
+    item->timer = 0.0;
+    if (item->on == on) {
+        return;
+    }
+    item->on = on;
+    g->changed = 1;
+    emit(g, SL_LOG_INFO, on ? k_on_code[kind] : k_off_code[kind],
+         on ? k_on_text[kind] : k_off_text[kind]);
+}
+
+/* Plans an action after a random delay; an earlier plan for it wins. */
+static void schedule(sl_ground *g, sl_ground_kind kind, int on, double lo,
+                     double hi)
+{
+    sl_ground_item *item = &g->items[kind];
+    double delay = sl_rng_range(&g->rng, lo, hi);
+
+    if (item->pending == on && item->timer <= delay) {
+        return;
+    }
+    if (item->pending < 0 && item->on == on) {
+        return;
+    }
+    item->pending = on;
+    item->timer = delay;
+}
+
+void sl_ground_reset(sl_ground *g, sl_state state, const sl_phase *phase)
+{
+    int k;
+
+    for (k = 0; k < SL_GROUND_COUNT; k++) {
+        g->items[k].on = 0;
+        g->items[k].pending = -1;
+        g->items[k].timer = 0.0;
+    }
+    g->ready = 0;
+    g->deboard_timer = -1.0;
+    g->last_state = state;
+    g->last_brake = phase->parking_brake;
+    g->last_beacon = phase->beacon;
+    g->last_ext_pwr = -1;
+    g->changed = 1;
+    if (state == SL_STATE_IDLE && g->opt.session_start) {
+        g->items[SL_GROUND_CHOCKS].on = 1;
+        g->items[SL_GROUND_GPU].on = 1;
+        SL_INFO("ground: chocks and GPU in place at session start");
+    }
+}
+
+void sl_ground_set(sl_ground *g, sl_ground_kind kind, int on)
+{
+    apply(g, kind, on != 0);
+}
+
+void sl_ground_ready(sl_ground *g)
+{
+    if (!g->ready) {
+        g->ready = 1;
+        emit(g, SL_LOG_INFO, "READY_FOR_DEPARTURE",
+             "Ready for departure: ground crew watches parking brake, "
+             "EXT PWR and beacon");
+    }
+}
+
+int sl_ground_departure_armed(const sl_ground *g, sl_state state)
+{
+    return state == SL_STATE_LOADED
+           || (g->ready && state != SL_STATE_DEPARTED
+               && state != SL_STATE_UNLOADING);
+}
+
+static int any_on(const sl_ground *g)
+{
+    int k;
+
+    for (k = 0; k < SL_GROUND_COUNT; k++) {
+        if (g->items[k].on || g->items[k].pending == 1) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void on_state_change(sl_ground *g, sl_state from, sl_state to)
+{
+    int k;
+
+    if (to == SL_STATE_DEPARTED) {
+        /* Nobody drives off with chocks or a GPU cable attached. */
+        if (any_on(g)) {
+            emit(g, SL_LOG_WARN, "GROUND_REMOVED",
+                 "Aircraft departed: ground crew removed chocks and GPU");
+        }
+        for (k = 0; k < SL_GROUND_COUNT; k++) {
+            apply(g, (sl_ground_kind)k, 0);
+        }
+        g->ready = 0;
+        g->deboard_timer = -1.0;
+        return;
+    }
+    if (from == SL_STATE_DEPARTED) {
+        /* Arrival (the turnaround may already be PLANNED). */
+        double chocks_at = 0.0;
+        g->ready = 0;
+        if (g->opt.arrival_chocks) {
+            schedule(g, SL_GROUND_CHOCKS, 1, CHOCKS_ARRIVAL_S);
+            chocks_at = g->items[SL_GROUND_CHOCKS].timer;
+        }
+        if (g->opt.arrival_gpu) {
+            schedule(g, SL_GROUND_GPU, 1, GPU_ARRIVAL_S);
+            g->items[SL_GROUND_GPU].timer += chocks_at;
+        }
+        g->deboard_timer = g->opt.auto_deboard ? g->opt.deboard_delay_s
+                                               : -1.0;
+    }
+}
+
+int sl_ground_step(sl_ground *g, double dt, const sl_ground_inputs *in)
+{
+    const sl_phase *ph = &in->phase;
+    int result = 0;
+    int k;
+
+    if (in->state != g->last_state) {
+        on_state_change(g, g->last_state, in->state);
+        g->last_state = in->state;
+    }
+
+    if (sl_ground_departure_armed(g, in->state)) {
+        if (g->opt.departure_chocks && ph->parking_brake && !g->last_brake) {
+            schedule(g, SL_GROUND_CHOCKS, 0, CHOCKS_REMOVE_S);
+        }
+        if (g->opt.departure_gpu && in->ext_pwr == 0
+            && g->last_ext_pwr == 1) {
+            schedule(g, SL_GROUND_GPU, 0, GPU_REMOVE_S);
+        }
+    }
+    if (g->opt.remove_on_beacon && ph->beacon && !g->last_beacon
+        && in->state != SL_STATE_DEPARTED) {
+        for (k = 0; k < SL_GROUND_COUNT; k++) {
+            schedule(g, (sl_ground_kind)k, 0, BEACON_REMOVE_S);
+        }
+    }
+    g->last_brake = ph->parking_brake;
+    g->last_beacon = ph->beacon;
+    g->last_ext_pwr = in->ext_pwr;
+
+    for (k = 0; k < SL_GROUND_COUNT; k++) {
+        sl_ground_item *item = &g->items[k];
+        if (item->pending < 0) {
+            continue;
+        }
+        item->timer -= dt < 0.0 ? item->timer : dt;
+        if (item->timer <= 0.0) {
+            apply(g, (sl_ground_kind)k, item->pending);
+        }
+    }
+
+    if (g->deboard_timer >= 0.0) {
+        if ((in->state != SL_STATE_ARRIVED && in->state != SL_STATE_PLANNED)
+            || !in->has_payload) {
+            g->deboard_timer = -1.0;
+        } else {
+            g->deboard_timer -= dt < 0.0 ? g->deboard_timer : dt;
+            if (g->deboard_timer <= 0.0) {
+                g->deboard_timer = -1.0;
+                result |= SL_GROUND_DEBOARD_NOW;
+            }
+        }
+    }
+    return result;
+}

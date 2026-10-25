@@ -108,6 +108,14 @@ static float mock_get_f(void *ctx, sl_dataref ref)
     return ref != NULL ? ((sl_mock_ref *)ref)->values[0] : 0.0f;
 }
 
+static void mock_set_i(void *ctx, sl_dataref ref, int value)
+{
+    (void)ctx;
+    if (ref != NULL) {
+        ((sl_mock_ref *)ref)->values[0] = (float)value;
+    }
+}
+
 static void mock_set_f(void *ctx, sl_dataref ref, float value)
 {
     (void)ctx;
@@ -232,6 +240,8 @@ sl_sim_io sl_sim_mock_init(sl_sim_mock *mock)
     define_array(mock, "sim/flightmodel/engine/ENGN_running", 16, NULL, 0);
     define_value(mock, "sim/cockpit2/controls/parking_brake_ratio", 1.0f);
     define_value(mock, "sim/cockpit2/switches/beacon_on", 0.0f);
+    /* Ground power */
+    define_value(mock, "sim/cockpit/electrical/gpu_on", 0.0f);
 
     io.ctx = mock;
     io.sim_time = mock_sim_time;
@@ -241,6 +251,7 @@ sl_sim_io sl_sim_mock_init(sl_sim_mock *mock)
     io.find = mock_find;
     io.get_i = mock_get_i;
     io.get_f = mock_get_f;
+    io.set_i = mock_set_i;
     io.set_f = mock_set_f;
     io.get_vf = mock_get_vf;
     io.get_vi = mock_get_vi;

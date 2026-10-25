@@ -53,6 +53,18 @@ static void set_sheet(sl_engine *e, const sl_loadsheet *sheet)
                          sheet->bag_weight_kg);
 }
 
+/* Fuel ordered <= fuel on board <= ordered + maximum overfill. */
+static int fuel_ok(double actual, double ordered, double before)
+{
+    double uplift = ordered - before;
+
+    if (uplift <= 0.5) {
+        return fabs(actual - ordered) < 0.01;
+    }
+    return actual >= ordered - 0.01
+           && actual <= ordered + sl_engine_overfill_max(uplift) + 0.01;
+}
+
 static int same_load(const sl_engine *e)
 {
     const sl_layout *l = &e->layout;
@@ -61,8 +73,8 @@ static int same_load(const sl_engine *e)
            && sl_load_bags(&e->current, l) == sl_load_bags(&e->target, l)
            && fabs(sl_load_cargo(&e->current, l)
                    - sl_load_cargo(&e->target, l)) < 0.01
-           && fabs(sl_load_fuel(&e->current, l)
-                   - sl_load_fuel(&e->target, l)) < 0.01;
+           && fuel_ok(sl_load_fuel(&e->current, l),
+                      sl_load_fuel(&e->target, l), 0.0);
 }
 
 static void test_split_and_distribute(void)
@@ -396,7 +408,93 @@ static void test_target_change(void)
     set_sheet(&e, &sheet);
     CHECK(e.ops[SL_OP_FUEL].status == SL_OP_WAITING);
     run(&e, 0.5, &log);
-    CHECK(fabs(sl_load_fuel(&e.current, &e.layout) - 1000.0) < 0.01);
+    CHECK(fuel_ok(sl_load_fuel(&e.current, &e.layout), 1000.0, 0.0));
+}
+
+static void test_fuel_overfill(void)
+{
+    sl_engine_options opt;
+    sl_engine e;
+    sl_loadsheet sheet;
+    sl_load start;
+    run_log log;
+    double min_extra = 1e9;
+    double max_extra = 0.0;
+    int seed;
+
+    CHECK(fabs(sl_engine_overfill_max(1000.0) - 25.0) < 1e-9);
+    CHECK(sl_engine_overfill_max(100000.0) == 250.0);
+
+    /* Always above the order, never more than the maximum overfill. */
+    sl_engine_default_options(&opt);
+    for (seed = 1; seed <= 30; seed++) {
+        double fuel;
+        init_engine(&e, &opt, (unsigned long long)seed);
+        /* Exactly full wing tanks: the extra goes to the center tank. */
+        make_sheet(&sheet, 0, 0, 0.0, 10000.0);
+        set_sheet(&e, &sheet);
+        sl_engine_start(&e, SL_OP_BIT(SL_OP_FUEL));
+        CHECK(e.fuel_extra > 0.0);
+        CHECK(sl_engine_finish(&e) != 0);
+        fuel = sl_load_fuel(&e.current, &e.layout);
+        CHECK(fuel_ok(fuel, 10000.0, 0.0));
+        if (fuel - 10000.0 < min_extra) {
+            min_extra = fuel - 10000.0;
+        }
+        if (fuel - 10000.0 > max_extra) {
+            max_extra = fuel - 10000.0;
+        }
+        CHECK(fabs(e.current.fuel_kg[0] - 5000.0) < 0.01);
+        CHECK(e.current.fuel_kg[1] > 0.0);
+    }
+    CHECK(min_extra > 0.0 && max_extra > min_extra);
+
+    /* Never above the tank capacity. */
+    init_engine(&e, &opt, 4);
+    make_sheet(&sheet, 0, 0, 0.0, 18000.0);
+    set_sheet(&e, &sheet);
+    sl_engine_start(&e, SL_OP_BIT(SL_OP_FUEL));
+    run(&e, 1.0, &log);
+    CHECK(fabs(sl_load_fuel(&e.current, &e.layout) - 18000.0) < 0.01);
+
+    /* No overfill when defuelling or when switched off. */
+    make_sheet(&sheet, 0, 0, 0.0, 9000.0);
+    init_engine(&e, &opt, 5);
+    sl_load_distribute(&sheet, &e.layout, &start);
+    sl_engine_set_current(&e, &start);
+    make_sheet(&sheet, 0, 0, 0.0, 6000.0);
+    set_sheet(&e, &sheet);
+    sl_engine_start(&e, SL_OP_BIT(SL_OP_FUEL));
+    CHECK(e.fuel_extra == 0.0);
+    run(&e, 1.0, &log);
+    CHECK(fabs(sl_load_fuel(&e.current, &e.layout) - 6000.0) < 0.01);
+
+    opt.fuel_overfill = 0;
+    init_engine(&e, &opt, 4);
+    set_sheet(&e, &sheet);
+    sl_engine_start(&e, SL_OP_BIT(SL_OP_FUEL));
+    run(&e, 1.0, &log);
+    CHECK(fabs(sl_load_fuel(&e.current, &e.layout) - 6000.0) < 0.01);
+
+    /* A changed order during fuelling keeps the overfill. */
+    opt.fuel_overfill = 1;
+    init_engine(&e, &opt, 6);
+    set_sheet(&e, &sheet);
+    sl_engine_start(&e, SL_OP_BIT(SL_OP_FUEL));
+    {
+        double extra = e.fuel_extra;
+        sl_engine_inputs none = {0, 0};
+        int i;
+        for (i = 0; i < 2000; i++) {
+            sl_engine_step(&e, 0.1, &none);
+        }
+        make_sheet(&sheet, 0, 0, 0.0, 7000.0);
+        set_sheet(&e, &sheet);
+        CHECK(e.fuel_extra == extra);
+        run(&e, 1.0, &log);
+        CHECK(fabs(sl_load_fuel(&e.current, &e.layout) - 7000.0 - extra)
+              < 0.01);
+    }
 }
 
 static void test_unloading(void)
@@ -466,5 +564,6 @@ void test_engine(void)
     test_determinism_and_large_steps();
     test_pause_block_finish();
     test_target_change();
+    test_fuel_overfill();
     test_unloading();
 }

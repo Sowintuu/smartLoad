@@ -126,6 +126,13 @@ double sl_layout_fuel_capacity(const sl_layout *layout);
 int sl_load_distribute(const sl_loadsheet *sheet, const sl_layout *layout,
                        sl_load *target);
 
+/*
+ * Distributes total fuel over the tanks by sequence step, then by capacity
+ * (fuel above the capacity is dropped).
+ */
+void sl_load_distribute_fuel(double total, const sl_layout *layout,
+                             double *fuel_kg);
+
 /* sheet may be NULL (aircraft limits only). */
 void sl_limits_effective(const sl_layout *layout, const sl_loadsheet *sheet,
                          sl_limits *out);

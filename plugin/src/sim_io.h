@@ -39,6 +39,7 @@ typedef struct sl_sim_io {
     sl_dataref (*find)(void *ctx, const char *name);
     int (*get_i)(void *ctx, sl_dataref ref);
     float (*get_f)(void *ctx, sl_dataref ref);
+    void (*set_i)(void *ctx, sl_dataref ref, int value);
     void (*set_f)(void *ctx, sl_dataref ref, float value);
     /* Array access; returns the number of elements read. */
     int (*get_vf)(void *ctx, sl_dataref ref, float *out, int offset,
