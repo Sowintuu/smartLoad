@@ -45,6 +45,7 @@ typedef struct toliss_refs {
     sl_dataref cargo_door_mode;
     sl_dataref pax_door;         /* open ratio per door */
     sl_dataref cargo_door;
+    sl_dataref cg;
     sl_simcmd apply;
     double apply_interval_s;
     int ext_pwr_index;
@@ -83,6 +84,7 @@ static const char *const k_datarefs[] = {
     "AirbusFBW/CargoDoorModeArray",
     "AirbusFBW/PaxDoorArray",
     "AirbusFBW/CargoDoorArray",
+    "AirbusFBW/CGLocationPercent",
     NULL
 };
 
@@ -167,6 +169,7 @@ static int toliss_init(sl_adapter *ad, sl_layout *layout)
     r->cargo_door_mode = find(sim, "AirbusFBW/CargoDoorModeArray", 0);
     r->pax_door = find(sim, "AirbusFBW/PaxDoorArray", 0);
     r->cargo_door = find(sim, "AirbusFBW/CargoDoorArray", 0);
+    r->cg = find(sim, "AirbusFBW/CGLocationPercent", 0);
     r->apply = sim->find_command(sim->ctx, "AirbusFBW/SetWeightAndCG");
     if (r->apply == NULL) {
         SL_ERROR("toliss: command AirbusFBW/SetWeightAndCG not found");
@@ -453,6 +456,14 @@ static double toliss_door_open(sl_adapter *ad, const sl_door *door)
     return ratio;
 }
 
+static double toliss_cg_mac(sl_adapter *ad)
+{
+    const sl_sim_io *sim = ad->sim;
+    toliss_refs *r = ad->priv;
+
+    return r->cg != NULL ? sim->get_f(sim->ctx, r->cg) : -1.0;
+}
+
 static int toliss_ext_pwr_switch(sl_adapter *ad)
 {
     const sl_sim_io *sim = ad->sim;
@@ -525,6 +536,7 @@ sl_adapter *sl_adapter_toliss(const sl_sim_io *sim, const sl_profile *profile)
     g_adapter.ext_pwr_switch = toliss_ext_pwr_switch;
     g_adapter.set_door = toliss_set_door;
     g_adapter.door_open = toliss_door_open;
+    g_adapter.cg_mac = toliss_cg_mac;
     g_adapter.datarefs = k_datarefs;
     g_adapter.commands = k_commands;
     g_adapter.base = g_refs.generic;

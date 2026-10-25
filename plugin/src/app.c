@@ -604,6 +604,16 @@ static cJSON *state_payload(const sl_app *app)
 
     cJSON_AddItemToObject(p, "ground", ground_json(app));
     cJSON_AddItemToObject(p, "doors", doors_json(app));
+    {
+        double cg = app->adapter != NULL && app->adapter->cg_mac != NULL
+                        ? app->adapter->cg_mac(app->adapter)
+                        : -1.0;
+        if (cg >= 0.0) {
+            cJSON_AddNumberToObject(p, "cg_mac_pct", round(cg * 10.0) / 10.0);
+        } else {
+            cJSON_AddNullToObject(p, "cg_mac_pct");
+        }
+    }
     ph = cJSON_AddObjectToObject(p, "phase");
     cJSON_AddBoolToObject(ph, "on_ground", app->phase.on_ground);
     cJSON_AddNumberToObject(

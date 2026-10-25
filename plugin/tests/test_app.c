@@ -577,6 +577,8 @@ static sl_sim_io make_toliss(sl_sim_mock *mock)
     sl_sim_mock_define(mock, "AirbusFBW/CargoDoorModeArray", 4);
     sl_sim_mock_define(mock, "AirbusFBW/PaxDoorArray", 16);
     sl_sim_mock_define(mock, "AirbusFBW/CargoDoorArray", 4);
+    sl_sim_mock_define(mock, "AirbusFBW/CGLocationPercent", 1);
+    sl_sim_mock_set(mock, "AirbusFBW/CGLocationPercent", 0, 27.5f);
     sl_sim_mock_define_command(mock, SET_WEIGHT_CMD);
     sl_sim_mock_set(mock, "sim/flightmodel/weight/m_fixed", 0, 11500.0f);
     return sim;
@@ -651,6 +653,10 @@ static void test_toliss(void)
                      ->valuestring,
                  "toliss")
           == 0);
+    cJSON_Delete(msg);
+
+    msg = get_state(&c, app);
+    CHECK(num_at(msg, "cg_mac_pct") == 27.5);
     cJSON_Delete(msg);
 
     /* EXT PWR pushbutton from ElecOHPArray[3]. */
@@ -836,6 +842,58 @@ static void test_external_changes(void)
     sl_app_destroy(app);
 }
 
+/* A profile mapping zones and holds to payload stations: exact CG. */
+static void test_stations(void)
+{
+    char dir[] = "/tmp/sl_stations_XXXXXX";
+    char path[256];
+    sl_sim_mock mock;
+    sl_sim_io sim;
+    sl_config cfg;
+    sl_app *app;
+    test_client c;
+    FILE *f;
+
+    CHECK(mkdtemp(dir) != NULL);
+    snprintf(path, sizeof(path), "%s/smartLoad.json", dir);
+    f = fopen(path, "wb");
+    if (f != NULL) {
+        fputs("{\"schema_version\":1,\"id\":\"st\",\"cabin\":{\"zones\":["
+              "{\"name\":\"F\",\"seats\":50,\"station\":0},"
+              "{\"name\":\"A\",\"seats\":50,\"station\":2}]},"
+              "\"holds\":[{\"name\":\"H\",\"station\":3}]}",
+              f);
+        fclose(f);
+    }
+    sim = sl_sim_mock_init(&mock);
+    snprintf(mock.aircraft.acf_path, sizeof(mock.aircraft.acf_path),
+             "%s/mock.acf", dir);
+    sl_config_defaults(&cfg);
+    cfg.port = 0;
+    app = sl_app_create(&cfg, &sim, NULL);
+    connect_and_greet(&c, app);
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_loadsheet\",\"id\":1,\"payload\":"
+                         "{\"pax\":100,\"bags\":{\"count\":10},"
+                         "\"cargo_kg\":350,\"block_fuel_kg\":3000}}\n")));
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_time_factor\",\"id\":2,"
+                         "\"payload\":{\"factor\":0}}\n")));
+    CHECK(is_ack(request(&c, app, "{\"type\":\"start\",\"id\":3}\n")));
+    CHECK(sl_sim_mock_get(&mock, "sim/flightmodel/weight/m_stations", 0)
+          == 50 * 84.0f);
+    CHECK(sl_sim_mock_get(&mock, "sim/flightmodel/weight/m_stations", 2)
+          == 50 * 84.0f);
+    CHECK(sl_sim_mock_get(&mock, "sim/flightmodel/weight/m_stations", 3)
+          == 10 * 15.0f + 350.0f);
+    CHECK(sl_sim_mock_get(&mock, "sim/flightmodel/weight/m_fixed", 0)
+          == 100 * 84.0f + 500.0f);
+    close(c.fd);
+    sl_app_destroy(app);
+    remove(path);
+    rmdir(dir);
+}
+
 /* The exported skeleton is a valid profile that matches the aircraft. */
 static void test_export(void)
 {
@@ -874,6 +932,7 @@ static void test_export(void)
 void test_app(void)
 {
     test_export();
+    test_stations();
     test_external_changes();
     test_doors_and_distribution();
     test_toliss();

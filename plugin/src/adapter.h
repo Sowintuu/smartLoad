@@ -56,6 +56,8 @@ struct sl_adapter {
      * how far open (0..1, -1 = unknown). May be NULL. */
     int (*set_door)(sl_adapter *ad, const sl_door *door, int open);
     double (*door_open)(sl_adapter *ad, const sl_door *door);
+    /* Optional: centre of gravity in % MAC, -1 = unknown. */
+    double (*cg_mac)(sl_adapter *ad);
     /* EXT PWR switch in the cockpit: 1 on, 0 off, -1 unknown. */
     int (*ext_pwr_switch)(sl_adapter *ad);
     /* Names the adapter uses (NULL-terminated), for the dataref probe;

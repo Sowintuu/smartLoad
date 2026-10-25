@@ -194,13 +194,20 @@ static void mock_set_vf(void *ctx, sl_dataref ref, const float *values,
     int n;
     int i;
 
-    (void)ctx;
     if (r == NULL) {
         return;
     }
     n = clamp_range(r, offset, count);
     for (i = 0; i < n; i++) {
         r->values[offset + i] = values[i];
+    }
+    /* Like X-Plane: m_fixed is the sum of the payload stations. */
+    if (strcmp(r->name, "sim/flightmodel/weight/m_stations") == 0) {
+        float sum = 0.0f;
+        for (i = 0; i < r->size; i++) {
+            sum += r->values[i];
+        }
+        sl_sim_mock_set(ctx, "sim/flightmodel/weight/m_fixed", 0, sum);
     }
 }
 
@@ -358,6 +365,7 @@ sl_sim_io sl_sim_mock_init(sl_sim_mock *mock)
     /* Weights */
     define_array(mock, "sim/flightmodel/weight/m_fuel", 9, fuel, 3);
     define_value(mock, "sim/flightmodel/weight/m_fixed", 1500.0f);
+    define_array(mock, "sim/flightmodel/weight/m_stations", 9, NULL, 0);
     /* Phase: parked at the gate, cold and dark */
     define_value(mock, "sim/flightmodel/failures/onground_any", 1.0f);
     define_value(mock, "sim/flightmodel/position/groundspeed", 0.0f);

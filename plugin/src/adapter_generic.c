@@ -5,7 +5,9 @@
  *
  * Generic adapter: standard X-Plane 12 datarefs (docs/SPEC.md, 9.3).
  * Dataref names are still to be verified in the test session.
- * Payload goes to m_fixed (no CG effect); payload stations come later.
+ * Payload: if the profile maps every zone and hold to an XP12 payload
+ * station, the stations are written (exact CG); otherwise m_fixed, which
+ * X-Plane itself spreads over the aircraft's stations.
  * Chocks and GPU are X-Plane 12's own ground services: visible chocks via
  * commands, the GPU cart via the ground handling request. gpu_on is only
  * read: it is the aircraft's EXT PWR contactor, which aircraft like the
@@ -23,6 +25,7 @@
 #define XP_ENGINES 16
 #define XP_GEAR 10
 #define XP_DOORS 20
+#define XP_STATIONS 9
 /* Brake accumulator ratio from which a hydraulic parking brake holds
  * (cold & dark Laminar A330: 0, with hydraulics: 1). */
 #define BRAKE_PRESSURE_MIN 0.5f
@@ -42,6 +45,7 @@ typedef struct generic_refs {
     sl_dataref num_engines;
     sl_dataref m_fuel;
     sl_dataref m_fixed;
+    sl_dataref m_stations;
     sl_dataref on_ground;
     sl_dataref groundspeed;
     sl_dataref engn_running;
@@ -77,6 +81,7 @@ static const char *const k_datarefs[] = {
     "sim/aircraft/engine/acf_num_engines",
     "sim/flightmodel/weight/m_fuel",
     "sim/flightmodel/weight/m_fixed",
+    "sim/flightmodel/weight/m_stations",
     "sim/flightmodel/failures/onground_any",
     "sim/flightmodel/position/groundspeed",
     "sim/flightmodel/engine/ENGN_running",
@@ -192,6 +197,7 @@ static int generic_init(sl_adapter *ad, sl_layout *layout)
     r->num_engines = find(sim, "sim/aircraft/engine/acf_num_engines", 1);
     r->m_fuel = find(sim, "sim/flightmodel/weight/m_fuel", 1);
     r->m_fixed = find(sim, "sim/flightmodel/weight/m_fixed", 1);
+    r->m_stations = find(sim, "sim/flightmodel/weight/m_stations", 0);
     r->on_ground = find(sim, "sim/flightmodel/failures/onground_any", 1);
     r->groundspeed = find(sim, "sim/flightmodel/position/groundspeed", 1);
     r->engn_running = find(sim, "sim/flightmodel/engine/ENGN_running", 1);
@@ -311,6 +317,48 @@ static void generic_read_load(sl_adapter *ad, const sl_layout *layout,
     *payload_kg = sim->get_f(sim->ctx, r->m_fixed);
 }
 
+/* Every zone and hold has a station (profile). */
+static int stations_mapped(const sl_layout *layout)
+{
+    int i;
+
+    for (i = 0; i < layout->n_zones; i++) {
+        if (layout->zones[i].station == 0) {
+            return 0;
+        }
+    }
+    for (i = 0; i < layout->n_holds; i++) {
+        if (layout->holds[i].station == 0) {
+            return 0;
+        }
+    }
+    return layout->n_zones + layout->n_holds > 0;
+}
+
+/* Writes pax, bags and freight to the mapped stations; 0 if not mapped. */
+static int write_stations(const sl_sim_io *sim, const generic_refs *r,
+                          const sl_layout *layout, const sl_load *load,
+                          double pax_weight_kg, double bag_weight_kg)
+{
+    float mass[XP_STATIONS] = {0};
+    int i;
+
+    if (r->m_stations == NULL || !stations_mapped(layout)) {
+        return 0;
+    }
+    for (i = 0; i < layout->n_zones; i++) {
+        mass[layout->zones[i].station - 1] +=
+            (float)(load->pax[i] * pax_weight_kg);
+    }
+    for (i = 0; i < layout->n_holds; i++) {
+        mass[layout->holds[i].station - 1] +=
+            (float)(load->bags[i] * bag_weight_kg + load->cargo_kg[i]);
+    }
+    /* X-Plane keeps m_fixed as the sum of the stations. */
+    sim->set_vf(sim->ctx, r->m_stations, mass, 0, XP_STATIONS);
+    return 1;
+}
+
 static void generic_write_load(sl_adapter *ad, const sl_layout *layout,
                                const sl_load *load, double pax_weight_kg,
                                double bag_weight_kg, int final)
@@ -330,7 +378,9 @@ static void generic_write_load(sl_adapter *ad, const sl_layout *layout,
         fuel[layout->tanks[i].index] = (float)fuel_kg[i];
     }
     sim->set_vf(sim->ctx, r->m_fuel, fuel, 0, XP_TANKS);
-    sim->set_f(sim->ctx, r->m_fixed, (float)payload_kg);
+    if (!write_stations(sim, r, layout, load, pax_weight_kg, bag_weight_kg)) {
+        sim->set_f(sim->ctx, r->m_fixed, (float)payload_kg);
+    }
     r->shown_payload = payload_kg;
     r->shown_fuel = sl_load_fuel(load, layout);
 }

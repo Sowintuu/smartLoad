@@ -764,13 +764,16 @@ Tank names and sequence without a profile come from the tank positions
 (`sim/aircraft/overflow/acf_tank_X`): tanks within 0.5 m of the centre line
 are centre tanks and are filled after the wing tanks.
 
-Payload handling:
-- M1 writes all payload to `m_fixed`; payload stations follow with profiles
-  (M5).
-- If the aircraft defines XP12 payload stations, passengers, bags and cargo
-  are written to the stations defined in the profile (or matched by station
-  name). This gives a correct CG.
-- Otherwise all payload goes to `m_fixed` (no CG effect).
+Payload handling (verified with the Laminar A330, M5):
+- X-Plane keeps `m_fixed` as the sum of the payload stations
+  (`sim/flightmodel/weight/m_stations[9]`, limits `acf_m_station_max`,
+  positions `acf_stations_ref_z`; no station names). Writing `m_fixed`
+  makes X-Plane spread the difference over the stations itself, so the
+  CG moves even without a mapping ("guess" = X-Plane's own distribution).
+- If the profile gives a `station` (0-8) for every zone and hold, smartLoad
+  writes the stations directly: pax × pax weight per zone, bags + freight
+  per hold. This gives the exact CG.
+- Otherwise all payload goes to `m_fixed`.
 
 Chocks/GPU/EXT PWR: only if the profile provides datarefs/commands, or XP12
 default mechanisms work for that aircraft.
@@ -1068,7 +1071,8 @@ M5 fields (optional): `distribution` (`even|front|rear|random|manual`),
 `doors` (pax door names to use). The loadsheet in the state echoes them.
 `aircraft` lists `doors` (`{name, type, default}`), holds with `door` and
 `station`, zones with `station`, and `capabilities.doors_controlled`;
-`state` has `doors` (`[{name, open: 0..1|null, wanted}]`).
+`state` has `doors` (`[{name, open: 0..1|null, wanted}]`) and
+`cg_mac_pct` (null if unknown).
 
 ### 11.6 Versioning
 
@@ -1350,7 +1354,7 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | O-2 | XP12 payload stations | Exact dataref names and writability to be verified. |
 | O-3 | XP12 default chocks/GPU | Solved: XP12 ground services (8.6). Still to check: aircraft where the GPU cart cannot be called (`sim/cockpit2/electrical/GPU_can_be_called_for` = 0). |
 | O-4 | Chocks removal rule | Parking brake transition + beacon rule (8.3) to be checked in practice. |
-| O-5 | CG / %MAC | Shown only where the aircraft provides it (ToLiss) or the profile has arms + MAC data. |
+| O-5 | CG / %MAC | ToLiss: `AirbusFBW/CGLocationPercent`, sent as `cg_mac_pct` in the state (M5). Generic: open – needs LEMAC and MAC length in X-Plane coordinates (`acf_cgZ_original` + `cgz_ref_to_default`), which profile authors can hardly provide. |
 | O-6 | Start of UI from plugin | Launching the Python UI from the X-Plane menu (nice to have). |
 | O-7 | UI packaging | pip install for v1; standalone executables later. |
 | O-8 | Generic datarefs | All names in 8.1 and 9.3 (incl. `acf_tank_X`, `ENGN_running`) to be verified in T1. |

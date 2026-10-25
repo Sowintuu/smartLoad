@@ -113,7 +113,7 @@ static void test_errors(void)
         const cJSON *p = cJSON_GetObjectItemCaseSensitive(msg, "payload");
         const cJSON *items = cJSON_GetObjectItemCaseSensitive(p, "items");
         CHECK(cJSON_GetObjectItemCaseSensitive(p, "missing")->valueint == 0);
-        CHECK(cJSON_GetArraySize(items) == 23);
+        CHECK(cJSON_GetArraySize(items) == 24);
         CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(
             cJSON_GetArrayItem(items, 0), "writable")));
     }
