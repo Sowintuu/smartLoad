@@ -20,6 +20,19 @@ specification and the milestones.
 | `plugin/` | X-Plane plugin (C11, CMake) |
 | `ui/` | Control window (Python, PySide6) – see [ui/README.md](ui/README.md) |
 | `profiles/` | Aircraft profiles (JSON) |
+| `scripts/` | Install helper |
+
+## Quick start (Linux)
+
+```sh
+scripts/install_linux.sh "/path/to/X-Plane 12"   # build, test, install
+cd ui && python3 -m venv .venv && . .venv/bin/activate && pip install -e .
+smartload-ui                                      # start X-Plane first
+```
+
+Before the first flight read [docs/TESTPLAN.md](docs/TESTPLAN.md) – in
+particular: do not load a ToLiss with smartLoad until the ToLiss adapter
+(M4) exists.
 
 ## Building the plugin (Linux)
 

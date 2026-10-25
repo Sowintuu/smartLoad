@@ -1168,7 +1168,7 @@ Triggers: push to `main`, pull requests, tags.
 
 ### 16.2 Test session with X-Plane (later)
 
-Checklist (to be expanded into `docs/TESTPLAN.md`):
+Summary (the detailed checklist is `docs/TESTPLAN.md`):
 1. Plugin loads, appears in Plugin Admin, no errors in `Log.txt`.
 2. UI connects, shows aircraft and adapter.
 3. Dataref probe on ToLiss A319 and A346 → confirm/correct all candidates
