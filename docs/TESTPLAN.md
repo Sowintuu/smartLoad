@@ -114,3 +114,23 @@ dialog (ISCS / MCDU INIT B / tablet) to set passengers, cargo and fuel, and
 when you place chocks / connect the GPU there. An export of the
 `AirbusFBW/` and `toliss_airbus/` datarefs (DataRefTool can export) is the
 most useful input for M4.
+
+## Results
+
+### Session 1 – 2026-10-25, X-Plane 12.4.3, Laminar A330-300 at EDDH gate 06
+
+Driven partly without the GUI: X-Plane's Web API (`localhost:8086/api/v3`,
+`POST /flight` to start a flight, dataref and command endpoints) and the
+smartLoad protocol.
+
+| # | Result |
+|---|---|
+| 1.2 | ✅ starts, listens on 52525. The first setup at plugin enable sees no aircraft (OEW 0, 0 tanks) – harmless, the real setup follows. |
+| 1.3 | ✅ A333, OEW 129400, MTOW 242000, 6 tanks (Left, Center, Right, Left 2, Right 2, Center 2; "Center 2" is probably the trim tank). |
+| 1.4 | ❌→✅ `sim/cockpit2/controls/parking_brake_ratio` is marked "replaced" in 12.4; now `sim/flightmodel/controls/parkbrake`. |
+| – | ❌→✅ Gate start ended in `ARRIVED` (state taken before X-Plane placed the aircraft), and a new flight with the same aircraft did not reset the turnaround (no `PLANE_LOADED`). Setup now runs 3 s after `PLANE_LOADED`/`AIRPORT_LOADED`; gate start → `IDLE`, payload 0, fuel kept. |
+| – | The plugin does not answer while X-Plane is in the main menu (no flight loop); clients connect but get `welcome` only once a flight runs. |
+| 3.2–3.4 | ✅ (via protocol, 10×) payload and fuel rise, X-Plane weights match, wing + outer tanks first, center tanks last. |
+| 3.5 | ✅ Instant: 250 pax, 250 bags, 4000 kg cargo → `m_fixed` 28750; fuel 80079 for 80000 ordered (3.8 ✅). |
+| 4.x | ❌ Generic GPU: the A330 resets `sim/cockpit/electrical/gpu_on` (it is its EXT PWR contactor). X-Plane 12 has native, visible ground services: `sim/flight_controls/install_chocks`/`remove_chocks` (→ `sim/flightmodel2/gear/is_chocked[]`, chocks visible) and `sim/ground_ops/toggle_gpu_request` (GPU cart drives up, `GPU_generator_volts` 115 after ~1 min, A330 "EXT A AVAIL"). Answers O-3. |
+| 5.5 | ✅ quit: `smartLoad: [INFO] stopped`. |

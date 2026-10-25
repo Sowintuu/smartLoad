@@ -114,8 +114,7 @@ static int generic_init(sl_adapter *ad, sl_layout *layout)
     r->on_ground = find(sim, "sim/flightmodel/failures/onground_any", 1);
     r->groundspeed = find(sim, "sim/flightmodel/position/groundspeed", 1);
     r->engn_running = find(sim, "sim/flightmodel/engine/ENGN_running", 1);
-    r->parking_brake =
-        find(sim, "sim/cockpit2/controls/parking_brake_ratio", 1);
+    r->parking_brake = find(sim, "sim/flightmodel/controls/parkbrake", 1);
     r->beacon = find(sim, "sim/cockpit2/switches/beacon_on", 1);
     r->gpu_on = find(sim, "sim/cockpit/electrical/gpu_on", 0);
     ad->has_chocks = 0;

@@ -5,6 +5,11 @@ import datetime
 from smartload_ui import __version__
 from smartload_ui.display import kg_to_unit
 
+# strftime("%b") follows the process locale, which QApplication sets from
+# the environment (e.g. "OKT" with LC_TIME=de_DE); loadsheets are English.
+_MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+           "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
+
 
 def _w(kg, units):
     """Weight without separators, as on a real loadsheet."""
@@ -107,7 +112,7 @@ def build_loadsheet(state, aircraft, units="kg", now=None):
         f"{'FROM/TO':<11}{'FLIGHT':<10}{'A/C REG':<10}{'TYPE':<6}DATE",
         f"{route:<11}{name:<10}{flight.get('registration') or '-':<10}"
         f"{flight.get('aircraft') or aircraft.get('icao') or '-':<6}"
-        f"{now:%d%b%y}".upper(),
+        f"{now:%d}{_MONTHS[now.month - 1]}{now:%y}",
         "",
         _line("LOAD IN CPTS", _w(cpt_mass, units), " ".join(holds)),
         _line("PASSENGER/CABIN BAG", _w(pax_mass, units), pax_dist),

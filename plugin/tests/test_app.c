@@ -394,7 +394,7 @@ static void tick(sl_app *app, sl_sim_mock *mock, double seconds)
 }
 
 #define GPU_REF "sim/cockpit/electrical/gpu_on"
-#define BRAKE_REF "sim/cockpit2/controls/parking_brake_ratio"
+#define BRAKE_REF "sim/flightmodel/controls/parkbrake"
 #define BEACON_REF "sim/cockpit2/switches/beacon_on"
 #define ENGINE_REF "sim/flightmodel/engine/ENGN_running"
 
@@ -488,8 +488,47 @@ static void test_ground_services(void)
     sl_app_destroy(app);
 }
 
+/* X-Plane loads the aircraft (or a new flight) before placing it: the
+ * setup must wait until the sim has settled. */
+static void test_deferred_setup(void)
+{
+    sl_sim_mock mock;
+    sl_sim_io sim = sl_sim_mock_init(&mock);
+    sl_config cfg;
+    sl_app *app;
+    sl_status st;
+
+    sl_config_defaults(&cfg);
+    cfg.port = 0;
+    sl_sim_mock_set(&mock, "sim/flightmodel/failures/onground_any", 0, 0);
+    app = sl_app_create(&cfg, &sim, NULL);
+    sl_app_status(app, &st);
+    CHECK(st.state == SL_STATE_DEPARTED);
+
+    /* New flight at the gate; X-Plane applies its payload after the
+     * message. */
+    sl_app_aircraft_loaded(app);
+    sl_sim_mock_set(&mock, "sim/flightmodel/failures/onground_any", 0, 1);
+    sl_sim_mock_set(&mock, "sim/flightmodel/weight/m_fixed", 0, 800.0f);
+    tick(app, &mock, 1.0);
+    sl_app_tick(app, 60.0); /* loading time: counts as one short tick */
+    sl_app_status(app, &st);
+    CHECK(st.state == SL_STATE_DEPARTED);
+    CHECK(sl_sim_mock_get(&mock, "sim/flightmodel/weight/m_fixed", 0)
+          == 800.0f);
+
+    tick(app, &mock, SL_APP_SETTLE_S);
+    sl_app_status(app, &st);
+    CHECK(st.state == SL_STATE_IDLE);
+    CHECK(st.chocks == 1 && st.gpu == 1);
+    CHECK(sl_sim_mock_get(&mock, "sim/flightmodel/weight/m_fixed", 0)
+          == 0.0f);
+    sl_app_destroy(app);
+}
+
 void test_app(void)
 {
+    test_deferred_setup();
     test_ground_services();
     test_limits_and_plan();
     test_aircraft_setup();

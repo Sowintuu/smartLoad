@@ -33,6 +33,9 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cmake -S "$ROOT/plugin" -B "$ROOT/plugin/build" -DCMAKE_BUILD_TYPE=Release $SDK_ARG
 cmake --build "$ROOT/plugin/build"
 ctest --test-dir "$ROOT/plugin/build" --output-on-failure
+# Unlink first: overwriting the file in place would crash a running
+# X-Plane that has it loaded; the new build is used after a restart.
+rm -f "$XPLANE/Resources/plugins/smartLoad/lin_x64/smartLoad.xpl"
 cmake --install "$ROOT/plugin/build" --prefix "$XPLANE/Resources/plugins"
 
 echo

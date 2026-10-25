@@ -208,7 +208,7 @@ Profiles can also be placed in the aircraft folder as
 |---|---|
 | `main.c` | `XPluginStart/Stop/Enable/Disable/ReceiveMessage`, flight-loop registration, menu, commands. |
 | `sim_io` | Interface (struct of function pointers) for all sim access: find/read/write datarefs, run commands, sim time, pause state. XPLM implementation (`sim_io_xplm`) + mock implementation (`sim_io_mock`) for tests and the dev host. |
-| `app` | Owns server, adapter and turnaround; detects the aircraft on `XPLM_MSG_PLANE_LOADED`; protocol dispatch (JSON ↔ internal structs). |
+| `app` | Owns server, adapter and turnaround; sets up the aircraft and a fresh turnaround on `XPLM_MSG_PLANE_LOADED` and `XPLM_MSG_AIRPORT_LOADED` (every new flight, also with the same aircraft), 3 s after the sim runs again, because X-Plane places the aircraft and applies the flight's payload and fuel only after these messages; protocol dispatch (JSON ↔ internal structs). |
 | `adapter` | Adapter interface; `adapter_generic` (standard X-Plane datarefs), later `adapter_toliss`. |
 | `profile` | (M4) Loads, validates and merges JSON profiles; fills gaps with sim values and defaults. |
 | `load` | Layout (zones, holds, tanks), load state, loadsheet, distribution of a loadsheet. |
@@ -494,7 +494,7 @@ start at once, boarding at 10 min, everything done after about 22 min.
 |---|---|
 | On ground | `sim/flightmodel/failures/onground_any` |
 | Ground speed | `sim/flightmodel/position/groundspeed` (m/s) |
-| Parking brake | `sim/cockpit2/controls/parking_brake_ratio` (≥ 0.9 = set) |
+| Parking brake | `sim/flightmodel/controls/parkbrake` (> 0.5 = set; `sim/cockpit2/controls/parking_brake_ratio` is marked replaced in X-Plane 12.4) |
 | Engines running | `sim/flightmodel/engine/ENGN_running[]` |
 | Beacon | `sim/cockpit2/switches/beacon_on` |
 

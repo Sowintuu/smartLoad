@@ -49,6 +49,7 @@ struct sl_app {
     sl_ground ground;
     sl_phase phase;
     int ext_pwr;  /* EXT PWR switch: -1 unknown */
+    double setup_in;  /* > 0: aircraft setup pending (sl_app_aircraft_loaded) */
     /* "flight" and "plan" objects of the loadsheet, echoed in the state */
     cJSON *sheet_flight;
     cJSON *sheet_plan;
@@ -1214,7 +1215,17 @@ static void update_sim(sl_app *app, double dt)
 
 void sl_app_tick(sl_app *app, double dt)
 {
-    update_sim(app, dt);
+    if (app->setup_in > 0.0) {
+        /* The first tick after loading can include the loading time. */
+        app->setup_in -= dt < SL_APP_SETTLE_S / 10.0 ? dt
+                                                    : SL_APP_SETTLE_S / 10.0;
+        if (app->setup_in <= 0.0) {
+            app->setup_in = 0.0;
+            sl_app_aircraft_changed(app);
+        }
+    } else {
+        update_sim(app, dt);
+    }
 
     if (app->net == NULL) {
         app->net_retry_in -= dt;
@@ -1243,9 +1254,15 @@ void sl_app_tick(sl_app *app, double dt)
 
 void sl_app_aircraft_changed(sl_app *app)
 {
+    app->setup_in = 0.0;
     setup_aircraft(app);
     broadcast_msg(app, "aircraft", aircraft_payload(app));
     broadcast_state(app);
+}
+
+void sl_app_aircraft_loaded(sl_app *app)
+{
+    app->setup_in = SL_APP_SETTLE_S;
 }
 
 /* ---- X-Plane commands and datarefs ------------------------------------- */

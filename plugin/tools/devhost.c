@@ -82,7 +82,7 @@ static void print_status(const sl_sim_mock *m)
             sl_sim_mock_get(m, "sim/flightmodel/position/groundspeed", 0)
                 / 0.514444,
             sl_sim_mock_get(m, ENGINES, 0),
-            sl_sim_mock_get(m, "sim/cockpit2/controls/parking_brake_ratio",
+            sl_sim_mock_get(m, "sim/flightmodel/controls/parkbrake",
                             0),
             sl_sim_mock_get(m, "sim/cockpit2/switches/beacon_on", 0),
             m->paused,
@@ -144,7 +144,7 @@ static void run_command(sl_sim_mock *mock, sl_app *app, char *line)
         sl_sim_mock_set(mock, "sim/flightmodel/failures/onground_any", 0,
                         (float)value);
     } else if (strcmp(cmd, "brake") == 0 && n == 2) {
-        sl_sim_mock_set(mock, "sim/cockpit2/controls/parking_brake_ratio", 0,
+        sl_sim_mock_set(mock, "sim/flightmodel/controls/parkbrake", 0,
                         (float)value);
     } else if (strcmp(cmd, "beacon") == 0 && n == 2) {
         sl_sim_mock_set(mock, "sim/cockpit2/switches/beacon_on", 0,
@@ -160,12 +160,12 @@ static void run_command(sl_sim_mock *mock, sl_app *app, char *line)
     } else if (strcmp(cmd, "arrive") == 0) {
         sl_sim_mock_set(mock, "sim/flightmodel/failures/onground_any", 0, 1);
         sl_sim_mock_set(mock, "sim/flightmodel/position/groundspeed", 0, 0);
-        sl_sim_mock_set(mock, "sim/cockpit2/controls/parking_brake_ratio", 0,
+        sl_sim_mock_set(mock, "sim/flightmodel/controls/parkbrake", 0,
                         1);
         sl_sim_mock_set(mock, "sim/cockpit2/switches/beacon_on", 0, 0);
         set_engines(mock, 0);
     } else if (strcmp(cmd, "depart") == 0) {
-        sl_sim_mock_set(mock, "sim/cockpit2/controls/parking_brake_ratio", 0,
+        sl_sim_mock_set(mock, "sim/flightmodel/controls/parkbrake", 0,
                         0);
         sl_sim_mock_set(mock, "sim/cockpit2/switches/beacon_on", 0, 1);
         set_engines(mock, 1);

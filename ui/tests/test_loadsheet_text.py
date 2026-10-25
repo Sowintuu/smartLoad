@@ -68,3 +68,20 @@ def test_underload():
     assert underload(57105, 5305, 2619, limits) == (6700, "MZFW")
     assert underload(57105, 5305, 0, {"mtow_kg": 60000}) == (2895, "MTOW")
     assert underload(1, 1, 1, {}) == (None, None)
+
+
+def test_date_is_english_regardless_of_locale():
+    import locale
+
+    old = locale.setlocale(locale.LC_TIME)
+    try:
+        for name in ("de_DE.UTF-8", "de_DE.utf8", "de_DE"):
+            try:
+                locale.setlocale(locale.LC_TIME, name)
+                break
+            except locale.Error:
+                continue
+        text = build_loadsheet(make_state(), AIRCRAFT, "kg", NOW)
+        assert "25OCT26" in text
+    finally:
+        locale.setlocale(locale.LC_TIME, old)

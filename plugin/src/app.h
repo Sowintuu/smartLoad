@@ -35,8 +35,17 @@ void sl_app_destroy(sl_app *app);
 /* Runs one step. dt is the real time in seconds since the last call. */
 void sl_app_tick(sl_app *app, double dt);
 
-/* The user aircraft was (re)loaded. */
+/* Sets up the user aircraft again now (menu "Reload aircraft"). */
 void sl_app_aircraft_changed(sl_app *app);
+
+/*
+ * X-Plane loaded the user aircraft or started a new flight. The setup is
+ * done after SL_APP_SETTLE_S seconds of ticks: at the time of the message
+ * the aircraft is not yet placed on the ground and X-Plane has not yet
+ * applied the payload and fuel of the flight.
+ */
+#define SL_APP_SETTLE_S 3.0
+void sl_app_aircraft_loaded(sl_app *app);
 
 /* Commands for X-Plane key bindings and the menu (docs/SPEC.md, 5.4). */
 typedef enum sl_command {
