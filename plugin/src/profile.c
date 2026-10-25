@@ -9,14 +9,17 @@
 #include "log.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #ifdef _WIN32
+#include <direct.h>
 #include <windows.h>
 #else
 #include <dirent.h>
+#include <sys/stat.h>
 #endif
 
 #define MAX_PROFILE_FILES 64
@@ -636,4 +639,178 @@ void sl_profile_apply(const sl_profile *p, sl_layout *layout)
             }
         }
     }
+}
+
+/* ---- export -------------------------------------------------------------- */
+
+/* "A340-600.acf" -> "a340-600" (letters, digits, '-', '_' only). */
+static void make_id(const char *acf_file, char *out, size_t size)
+{
+    size_t n = 0;
+
+    for (; *acf_file != '\0' && n + 1 < size; acf_file++) {
+        char c = *acf_file;
+        if (c == '.' && equal_nocase(acf_file, ".acf")) {
+            break;
+        }
+        out[n++] = isalnum((unsigned char)c) || c == '-' || c == '_'
+                       ? (char)lower(c)
+                       : '_';
+    }
+    out[n] = '\0';
+    if (n == 0) {
+        snprintf(out, size, "aircraft");
+    }
+}
+
+/* "^a340-600\\.acf$": the file name as a regular expression. */
+static void make_acf_regex(const char *acf_file, char *out, size_t size)
+{
+    size_t n = 0;
+
+    out[n++] = '^';
+    for (; *acf_file != '\0' && n + 3 < size; acf_file++) {
+        if (strchr(".*^$\\", *acf_file) != NULL) {
+            out[n++] = '\\';
+        }
+        out[n++] = *acf_file;
+    }
+    out[n++] = '$';
+    out[n] = '\0';
+}
+
+static int make_dir(const char *dir)
+{
+#ifdef _WIN32
+    return _mkdir(dir) == 0 || errno == EEXIST ? 0 : -1;
+#else
+    return mkdir(dir, 0755) == 0 || errno == EEXIST ? 0 : -1;
+#endif
+}
+
+static cJSON *export_json(const sl_aircraft_info *info,
+                          const sl_layout *layout, const char *adapter,
+                          const char *id)
+{
+    cJSON *root = cJSON_CreateObject();
+    cJSON *obj;
+    cJSON *arr;
+    char text[300];
+    int max_step = 0;
+    int step;
+    int i;
+
+    cJSON_AddNumberToObject(root, "schema_version", 1);
+    cJSON_AddStringToObject(root, "id", id);
+    cJSON_AddStringToObject(root, "name",
+                            info->description[0] != '\0' ? info->description
+                                                         : id);
+    cJSON_AddStringToObject(root, "status", "untested");
+    cJSON_AddStringToObject(root, "adapter", adapter);
+    cJSON_AddStringToObject(root, "source",
+                            "exported by smartLoad from the sim; add MZFW, "
+                            "MLW, seats and hold limits");
+    obj = cJSON_AddObjectToObject(root, "match");
+    make_acf_regex(info->acf_file, text, sizeof(text));
+    cJSON_AddStringToObject(obj, "acf_file", text);
+    if (info->icao[0] != '\0') {
+        arr = cJSON_AddArrayToObject(obj, "icao");
+        cJSON_AddItemToArray(arr, cJSON_CreateString(info->icao));
+    }
+
+    obj = cJSON_AddObjectToObject(root, "weights");
+    if (layout->oew_kg > 0.0) {
+        cJSON_AddNumberToObject(obj, "oew_kg", layout->oew_kg);
+    }
+    if (layout->mzfw_kg > 0.0) {
+        cJSON_AddNumberToObject(obj, "mzfw_kg", layout->mzfw_kg);
+    }
+    if (layout->mtow_kg > 0.0) {
+        cJSON_AddNumberToObject(obj, "mtow_kg", layout->mtow_kg);
+    }
+    if (layout->mlw_kg > 0.0) {
+        cJSON_AddNumberToObject(obj, "mlw_kg", layout->mlw_kg);
+    }
+
+    if (sl_layout_seats(layout) > 0) {
+        arr = cJSON_AddArrayToObject(cJSON_AddObjectToObject(root, "cabin"),
+                                     "zones");
+        for (i = 0; i < layout->n_zones; i++) {
+            obj = cJSON_CreateObject();
+            cJSON_AddStringToObject(obj, "name", layout->zones[i].name);
+            cJSON_AddNumberToObject(obj, "seats", layout->zones[i].seats);
+            cJSON_AddItemToArray(arr, obj);
+        }
+    }
+    arr = cJSON_AddArrayToObject(root, "holds");
+    for (i = 0; i < layout->n_holds; i++) {
+        obj = cJSON_CreateObject();
+        cJSON_AddStringToObject(obj, "name", layout->holds[i].name);
+        if (layout->holds[i].max_kg > 0.0) {
+            cJSON_AddNumberToObject(obj, "max_kg", layout->holds[i].max_kg);
+        }
+        cJSON_AddItemToArray(arr, obj);
+    }
+
+    obj = cJSON_AddObjectToObject(root, "fuel");
+    arr = cJSON_AddArrayToObject(obj, "tanks");
+    for (i = 0; i < layout->n_tanks; i++) {
+        cJSON *t = cJSON_CreateObject();
+        cJSON_AddNumberToObject(t, "index", layout->tanks[i].index);
+        cJSON_AddStringToObject(t, "name", layout->tanks[i].name);
+        cJSON_AddItemToArray(arr, t);
+        if (layout->tanks[i].step > max_step) {
+            max_step = layout->tanks[i].step;
+        }
+    }
+    arr = cJSON_AddArrayToObject(obj, "sequence");
+    for (step = 0; step <= max_step && layout->n_tanks > 0; step++) {
+        cJSON *group = cJSON_CreateArray();
+        for (i = 0; i < layout->n_tanks; i++) {
+            if (layout->tanks[i].step == step) {
+                cJSON_AddItemToArray(
+                    group, cJSON_CreateNumber(layout->tanks[i].index));
+            }
+        }
+        cJSON_AddItemToArray(arr, group);
+    }
+    return root;
+}
+
+int sl_profile_export(const sl_aircraft_info *info, const sl_layout *layout,
+                      const char *adapter, const char *dir, char *path_out,
+                      size_t size)
+{
+    char id[64];
+    cJSON *root;
+    char *text;
+    FILE *f;
+    int rc = -1;
+
+    make_id(info->acf_file, id, sizeof(id));
+    if (make_dir(dir) != 0) {
+        SL_ERROR("export: cannot create %s", dir);
+        return -1;
+    }
+    snprintf(path_out, size, "%s/%s.json", dir, id);
+    root = export_json(info, layout, adapter, id);
+    text = cJSON_Print(root);
+    cJSON_Delete(root);
+    if (text == NULL) {
+        return -1;
+    }
+    f = fopen(path_out, "wb");
+    if (f != NULL) {
+        rc = fputs(text, f) >= 0 && fputs("\n", f) >= 0 ? 0 : -1;
+        if (fclose(f) != 0) {
+            rc = -1;
+        }
+    }
+    cJSON_free(text);
+    if (rc == 0) {
+        SL_INFO("export: profile skeleton written to %s", path_out);
+    } else {
+        SL_ERROR("export: cannot write %s", path_out);
+    }
+    return rc;
 }

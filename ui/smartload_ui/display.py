@@ -61,6 +61,18 @@ def profile_text(aircraft):
             f"({profile.get('status', 'untested')})")
 
 
+def probe_lines(result):
+    """Log lines [(text, level)] for a probe_result payload."""
+    items = result.get("items", [])
+    missing = [i["name"] for i in items if not i.get("found")]
+    lines = [(f"Dataref probe ({result.get('adapter', '?')} adapter): "
+              f"{len(items)} checked, {len(missing)} missing "
+              f"(details in smartLoad.log)",
+              "warning" if missing else "info")]
+    lines += [(f"Not found: {name}", "warning") for name in missing]
+    return lines
+
+
 def format_duration(seconds):
     """Rough remaining time: '45 s', '12 min', '1 h 05 min'."""
     if seconds is None or seconds < 0:

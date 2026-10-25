@@ -2,9 +2,11 @@
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QSpinBox,
-    QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox,
+    QHBoxLayout, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
+
+from smartload_ui import display
 
 SEQUENCES = (("Realistic (fuel and cargo first)", "realistic"),
              ("Everything at once", "parallel"))
@@ -161,7 +163,48 @@ class OptionsView(QWidget):
                 lambda on, a=attr: self._set_ui_option(a, on))
             ui_form.addRow(box_widget)
         layout.addWidget(ui_box)
+
+        diag_box = QGroupBox("Diagnostics")
+        diag_row = QHBoxLayout(diag_box)
+        self.probe_button = QPushButton("Run dataref probe")
+        self.probe_button.setToolTip(
+            "Check every dataref and command smartLoad uses for this "
+            "aircraft")
+        self.export_button = QPushButton("Export aircraft profile")
+        self.export_button.setToolTip(
+            "Write a profile skeleton with the values from the sim to the "
+            "smartLoad/exports folder")
+        self.probe_button.clicked.connect(self._probe)
+        self.export_button.clicked.connect(self._export)
+        diag_row.addWidget(self.probe_button)
+        diag_row.addWidget(self.export_button)
+        layout.addWidget(diag_box)
         self.setEnabled(False)
+
+    def _probe(self):
+        def on_reply(message):
+            if message.get("type") == "probe_result":
+                for text, level in display.probe_lines(message["payload"]):
+                    self.log_message.emit(text, level)
+            else:
+                self.log_message.emit(
+                    f"Probe failed: {message['payload'].get('message')}",
+                    "error")
+
+        self.connection.send("probe", None, on_reply)
+
+    def _export(self):
+        def on_reply(message):
+            if message.get("type") == "export_result":
+                self.log_message.emit(
+                    f"Profile exported to {message['payload'].get('file')}",
+                    "info")
+            else:
+                self.log_message.emit(
+                    f"Export failed: {message['payload'].get('message')}",
+                    "error")
+
+        self.connection.send("export_profile", None, on_reply)
 
     def update_options(self, options):
         """Show the plugin's options (blocks signals while doing it)."""

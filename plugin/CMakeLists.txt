@@ -53,6 +53,7 @@ add_library(smartload_core STATIC
     src/load.c
     src/log.c
     src/net.c
+    src/probe.c
     src/profile.c
     src/rng.c
     src/sim_io_mock.c

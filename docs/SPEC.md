@@ -237,8 +237,8 @@ Profiles can also be placed in the aircraft folder as
 ### 5.4 Menu and commands
 
 Menu **Plugins → smartLoad** (M3): one item per command below (the menu
-shows key bindings), a separator and **Reload aircraft**. Later:
-- Probe datarefs (diagnostics, see 9.4, M4)
+shows key bindings), a separator, **Reload aircraft**, **Run dataref
+probe (smartLoad.log)** and **Export aircraft profile** (9.4, M4). Later:
 - Start control window (launches the UI if a path is configured, O-6)
 
 Commands report problems (e.g. "Start loading: No loadsheet set") as a
@@ -732,12 +732,21 @@ default mechanisms work for that aircraft.
 
 ### 9.4 Dataref probe (diagnostics)
 
-A built-in diagnostics function (menu + UI button) that:
-- checks every dataref/command referenced by the active adapter and profile
-  (exists? type? writable? current value?),
-- writes the result to `smartLoad.log` and sends it to the UI,
-- can export a profile skeleton for the current aircraft with all values that
-  were read from the sim.
+A built-in diagnostics function (menu, and buttons in the UI options
+under "Diagnostics") that:
+- checks every dataref/command the active adapter uses (ToLiss: also the
+  generic ones it builds on): exists? type? writable? current value (arrays:
+  first 16 elements)?
+- writes one line per item to `smartLoad.log` and sends `probe_result` to
+  the UI (the UI logs a summary and every missing name),
+- **Export aircraft profile** writes a profile skeleton of the current
+  aircraft to `Resources/plugins/smartLoad/exports/<acf name>.json`: match
+  (`acf_file` regex, ICAO), adapter, DOW/MTOW and the current layout (zones
+  only if seats are known, holds, tank names and sequence). It is a valid
+  profile; it is not used until moved to `profiles/` or the aircraft folder
+  (as `smartLoad.json`) and completed (MZFW, MLW, seats, hold limits).
+
+Verified in the sim: ToLiss A319 31 items, 0 missing.
 
 This is the main tool for the test session and for creating new profiles.
 
@@ -901,7 +910,7 @@ named. Unit conversion is done only in the UI.
 | `ground` | `{chocks?: bool, gpu?: bool}` | Manual chocks/GPU, at once. Placing needs the aircraft on the ground. |
 | `ready_for_departure` | – | Enable departure rules (not in `DEPARTED`/`UNLOADING`). |
 | `probe` | – | Run dataref probe, reply `probe_result`. |
-| `export_profile` | – | Write profile skeleton for current aircraft. |
+| `export_profile` | – | Write profile skeleton for current aircraft, reply `export_result` `{file}` (error `export_failed`). |
 
 ### 11.4 Plugin → client
 
@@ -913,7 +922,8 @@ named. Unit conversion is done only in the UI.
 | `aircraft` | identity, adapter name, `profile` (`{id, name, status, file}` or null), limits incl. `mlw_kg`, capabilities (chocks, gpu, per-zone pax, per-hold cargo, …), limits, tanks, zones, holds, doors |
 | `state` | overall state, operations (state, progress, ETA, blocked reason), current vs. target load per zone/hold/tank, weights of current and target load, effective limits, chocks, gpu, time factor, phase inputs (on ground, GS, park brake, engines, beacon) |
 | `event` | `{level: info\|warning\|error, code, message, time}` e.g. `BOARDING_COMPLETE`, `FUEL_COMPLETE`, `LIMIT_MZFW`, `EXTERNAL_CHANGE`, `ARRIVED`, `CHOCKS_ON` |
-| `probe_result` | list of checked datarefs/commands with results |
+| `probe_result` | `{adapter, missing, items: [{name, kind: dataref\|command, found, type, writable, value}]}` |
+| `export_result` | `{file}`: the written profile skeleton |
 
 After `hello` the plugin sends `welcome`, `options`, `aircraft` and `state`.
 `state` is pushed at `state_push_hz` and right after every command.
@@ -1275,7 +1285,7 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | M1 | Generic adapter, loading engine (pax/cargo/fuel), state machine (incl. departure/arrival detection), time factor, Simple view. | done |
 | M2 | SimBrief import, Standard view, final loadsheet, limits. | done |
 | M3 | Ground services (chocks/GPU, auto-deboard), commands, published datarefs. | done |
-| M4 | ToLiss adapter + A319/A346 profiles, profiles in general, dataref probe, profile export. | adapter + profiles done (sim-verified), probe/export open |
+| M4 | ToLiss adapter + A319/A346 profiles, profiles in general, dataref probe, profile export. | done (sim-verified 2026-10-25) |
 | M5 | Expert view, zones/doors/holds details (door count and rates per profile: the A346 boards 300 pax through one door in ~80 min today), payload stations, external change detection. | |
 | T1 | **Test session with X-Plane** (Linux), fix datarefs and tuning. | done 2026-10-25 (TESTPLAN results) |
 | M6 | Windows and macOS builds, CI, packaging, README/user guide, first public release (GPL). | |

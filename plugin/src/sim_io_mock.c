@@ -204,6 +204,18 @@ static void mock_set_vf(void *ctx, sl_dataref ref, const float *values,
     }
 }
 
+static int mock_dataref_info(void *ctx, sl_dataref ref, int *writable)
+{
+    const sl_mock_ref *r = ref;
+
+    (void)ctx;
+    *writable = r != NULL;
+    if (r == NULL) {
+        return 0;
+    }
+    return r->size > 1 ? SL_TYPE_FLOAT_ARRAY : SL_TYPE_FLOAT;
+}
+
 static sl_simcmd mock_find_command(void *ctx, const char *name)
 {
     return name != NULL ? lookup_cmd(ctx, name) : NULL;
@@ -350,6 +362,7 @@ sl_sim_io sl_sim_mock_init(sl_sim_mock *mock)
     io.get_vf = mock_get_vf;
     io.get_vi = mock_get_vi;
     io.set_vf = mock_set_vf;
+    io.dataref_info = mock_dataref_info;
     io.find_command = mock_find_command;
     io.command_once = mock_command_once;
     return io;

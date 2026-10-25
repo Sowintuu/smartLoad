@@ -105,10 +105,25 @@ static void test_errors(void)
     CHECK(msg != NULL && strcmp(payload_str(msg, "code"), "unknown_type") == 0);
     cJSON_Delete(msg);
 
+    /* Probe: the mock has every dataref of the generic adapter. */
     client_send(&c, "{\"type\":\"probe\"}\n");
+    msg = expect(&c, app, "probe_result");
+    CHECK(msg != NULL);
+    if (msg != NULL) {
+        const cJSON *p = cJSON_GetObjectItemCaseSensitive(msg, "payload");
+        const cJSON *items = cJSON_GetObjectItemCaseSensitive(p, "items");
+        CHECK(cJSON_GetObjectItemCaseSensitive(p, "missing")->valueint == 0);
+        CHECK(cJSON_GetArraySize(items) == 21);
+        CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(
+            cJSON_GetArrayItem(items, 0), "writable")));
+    }
+    cJSON_Delete(msg);
+
+    /* Export needs the plugin folder (none in this test). */
+    client_send(&c, "{\"type\":\"export_profile\"}\n");
     msg = expect(&c, app, "error");
     CHECK(msg != NULL
-          && strcmp(payload_str(msg, "code"), "not_implemented") == 0);
+          && strcmp(payload_str(msg, "code"), "export_failed") == 0);
     cJSON_Delete(msg);
 
     /* A too long line is dropped, the connection survives. */

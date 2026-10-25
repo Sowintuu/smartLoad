@@ -9,8 +9,11 @@
 #include "test_client.h"
 
 #include "engine.h"
+#include "profile.h"
 
 #include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -635,6 +638,16 @@ static void test_toliss(void)
     CHECK(sl_sim_mock_get(&mock, "AirbusFBW/PaxDistrib", 0) > 0.3f
           && sl_sim_mock_get(&mock, "AirbusFBW/PaxDistrib", 0) < 0.7f);
 
+    /* Probe: ToLiss names after the generic ones; EnableExternalPowerB is
+     * not in the mock. */
+    msg = sl_app_probe(app);
+    CHECK(cJSON_GetObjectItemCaseSensitive(msg, "missing")->valueint == 1);
+    CHECK(strcmp(cJSON_GetObjectItemCaseSensitive(msg, "adapter")
+                     ->valuestring,
+                 "toliss")
+          == 0);
+    cJSON_Delete(msg);
+
     /* EXT PWR pushbutton from ElecOHPArray[3]. */
     sl_sim_mock_set(&mock, "AirbusFBW/ElecOHPArray", 3, 1.0f);
     msg = get_state(&c, app);
@@ -652,8 +665,44 @@ static void test_toliss(void)
     sl_app_destroy(app);
 }
 
+/* The exported skeleton is a valid profile that matches the aircraft. */
+static void test_export(void)
+{
+    char dir[] = "/tmp/sl_export_XXXXXX";
+    char cfg_path[256];
+    char path[1024];
+    sl_sim_mock mock;
+    sl_sim_io sim;
+    sl_config cfg;
+    sl_profile p;
+    sl_aircraft_info info;
+    sl_app *app;
+
+    CHECK(mkdtemp(dir) != NULL);
+    sim = sl_sim_mock_init(&mock);
+    snprintf(mock.aircraft.acf_file, sizeof(mock.aircraft.acf_file),
+             "My A319.acf");
+    info = mock.aircraft;
+    sl_config_defaults(&cfg);
+    cfg.port = 0;
+    snprintf(cfg_path, sizeof(cfg_path), "%s/smartLoad.json", dir);
+    app = sl_app_create(&cfg, &sim, cfg_path);
+    CHECK(sl_app_export_profile(app, path, sizeof(path)) == 0);
+    CHECK(strstr(path, "/exports/my_a319.json") != NULL);
+    CHECK(sl_profile_load(&p, path) == 0);
+    CHECK(sl_profile_match(&p, &info) == 2);
+    CHECK(strcmp(p.adapter, "generic") == 0 && p.mtow_kg == 75500.0);
+    CHECK(p.n_tanks == 3 && p.tanks[1].step == 1);
+    sl_app_destroy(app);
+    remove(path);
+    snprintf(path, sizeof(path), "%s/exports", dir);
+    rmdir(path);
+    rmdir(dir);
+}
+
 void test_app(void)
 {
+    test_export();
     test_toliss();
     test_deferred_setup();
     test_ground_services();

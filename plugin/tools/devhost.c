@@ -216,6 +216,7 @@ int main(int argc, char **argv)
     sl_sim_mock mock;
     sl_sim_io sim;
     sl_app *app;
+    char cfg_path[1024] = "";
     double last;
     int i;
 
@@ -227,8 +228,13 @@ int main(int argc, char **argv)
             cfg.allow_lan = 1;
         } else if (strcmp(argv[i], "--debug") == 0) {
             cfg.log_level = SL_LOG_DEBUG;
+        } else if (strcmp(argv[i], "--dir") == 0 && i + 1 < argc) {
+            /* Plugin folder: smartLoad.json, profiles/, exports/. */
+            snprintf(cfg_path, sizeof(cfg_path), "%s/smartLoad.json",
+                     argv[++i]);
         } else {
-            fprintf(stderr, "usage: %s [--port N] [--lan] [--debug]\n",
+            fprintf(stderr,
+                    "usage: %s [--port N] [--lan] [--debug] [--dir FOLDER]\n",
                     argv[0]);
             return 2;
         }
@@ -239,7 +245,7 @@ int main(int argc, char **argv)
     snprintf(mock.aircraft.description, sizeof(mock.aircraft.description),
              "Dev host aircraft");
 
-    app = sl_app_create(&cfg, &sim, NULL);
+    app = sl_app_create(&cfg, &sim, cfg_path[0] != '\0' ? cfg_path : NULL);
     if (app == NULL) {
         return 1;
     }

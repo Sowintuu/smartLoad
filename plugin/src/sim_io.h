@@ -24,6 +24,14 @@ typedef struct sl_sim_versions {
 
 /* Opaque dataref handle, NULL = not found. */
 typedef void *sl_dataref;
+/* Dataref type bits (same values as XPLMDataTypeID). */
+#define SL_TYPE_INT 1
+#define SL_TYPE_FLOAT 2
+#define SL_TYPE_DOUBLE 4
+#define SL_TYPE_FLOAT_ARRAY 8
+#define SL_TYPE_INT_ARRAY 16
+#define SL_TYPE_DATA 32
+
 /* Opaque handle of an X-Plane command, NULL = not found. */
 typedef void *sl_simcmd;
 
@@ -50,6 +58,9 @@ typedef struct sl_sim_io {
                   int count);
     void (*set_vf)(void *ctx, sl_dataref ref, const float *values,
                    int offset, int count);
+
+    /* Type bits (SL_TYPE_*) of a dataref; *writable set to 0/1. */
+    int (*dataref_info)(void *ctx, sl_dataref ref, int *writable);
 
     /* X-Plane commands. Running a NULL handle does nothing. */
     sl_simcmd (*find_command)(void *ctx, const char *name);

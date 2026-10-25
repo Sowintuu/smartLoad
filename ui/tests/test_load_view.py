@@ -1,6 +1,7 @@
 """Load view and Standard level against the plugin core (C dev host)."""
 
 import http.server
+import json
 import threading
 from pathlib import Path
 
@@ -313,3 +314,21 @@ def test_english_number_format(qapp):
     spin = MassSpinBox(100000, 100)
     spin.set_kg(60000)
     assert spin.text() == "60,000 kg"
+
+
+@requires_devhost
+def test_probe_and_export(qapp, devhost, tmp_settings):
+    window = make_window(devhost.port, detail_level="standard")
+    options = window.options_view
+    assert wait_until(lambda: options.isEnabled())
+    options.probe_button.click()
+    assert wait_until(lambda: "Dataref probe (generic adapter): 21 checked, "
+                      "0 missing" in window.log_view.toPlainText())
+    options.export_button.click()
+    exported = devhost.folder / "exports" / "mock.json"
+    assert wait_until(lambda: f"Profile exported to {exported}"
+                      in window.log_view.toPlainText())
+    profile = json.loads(exported.read_text())
+    assert profile["schema_version"] == 1
+    assert profile["match"]["acf_file"] == "^mock\\.acf$"
+    window.close()

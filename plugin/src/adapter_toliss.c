@@ -54,6 +54,25 @@ typedef struct toliss_refs {
 static toliss_refs g_refs;
 static sl_adapter g_adapter;
 
+/* Everything toliss_init() looks up, for the dataref probe. */
+static const char *const k_datarefs[] = {
+    "AirbusFBW/NoPax",
+    "AirbusFBW/PaxDistrib",
+    "AirbusFBW/FwdCargo",
+    "AirbusFBW/AftCargo",
+    "AirbusFBW/WriteFOB",
+    "AirbusFBW/Chocks",
+    "AirbusFBW/EnableExternalPower",
+    "AirbusFBW/EnableExternalPowerB",
+    "AirbusFBW/ElecOHPArray",
+    NULL
+};
+
+static const char *const k_commands[] = {
+    "AirbusFBW/SetWeightAndCG",
+    NULL
+};
+
 static sl_dataref find(const sl_sim_io *sim, const char *name, int required)
 {
     sl_dataref ref = sim->find(sim->ctx, name);
@@ -341,6 +360,9 @@ sl_adapter *sl_adapter_toliss(const sl_sim_io *sim, const sl_profile *profile)
     g_adapter.set_gpu = toliss_set_gpu;
     g_adapter.chocks_state = toliss_chocks_state;
     g_adapter.ext_pwr_switch = toliss_ext_pwr_switch;
+    g_adapter.datarefs = k_datarefs;
+    g_adapter.commands = k_commands;
+    g_adapter.base = g_refs.generic;
     g_adapter.sim = sim;
     g_adapter.priv = &g_refs;
     return &g_adapter;

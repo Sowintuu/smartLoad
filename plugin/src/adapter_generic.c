@@ -57,6 +57,36 @@ typedef struct generic_refs {
 static generic_refs g_refs;
 static sl_adapter g_adapter;
 
+/* Everything generic_init() looks up, for the dataref probe. */
+static const char *const k_datarefs[] = {
+    "sim/aircraft/weight/acf_m_empty",
+    "sim/aircraft/weight/acf_m_max",
+    "sim/aircraft/weight/acf_m_fuel_tot",
+    "sim/aircraft/overflow/acf_tank_rat",
+    "sim/aircraft/overflow/acf_tank_X",
+    "sim/aircraft/engine/acf_num_engines",
+    "sim/flightmodel/weight/m_fuel",
+    "sim/flightmodel/weight/m_fixed",
+    "sim/flightmodel/failures/onground_any",
+    "sim/flightmodel/position/groundspeed",
+    "sim/flightmodel/engine/ENGN_running",
+    "sim/flightmodel/controls/parkbrake",
+    "sim/aircraft/gear/acf_park_brake_trap",
+    "sim/cockpit2/hydraulics/indicators/brake_accumulator_pressure_ratio",
+    "sim/cockpit2/switches/beacon_on",
+    "sim/cockpit/electrical/gpu_on",
+    "sim/flightmodel2/gear/is_chocked",
+    "sim/cockpit2/electrical/GPU_generator_volts",
+    NULL
+};
+
+static const char *const k_commands[] = {
+    "sim/flight_controls/install_chocks",
+    "sim/flight_controls/remove_chocks",
+    "sim/ground_ops/toggle_gpu_request",
+    NULL
+};
+
 static sl_dataref find(const sl_sim_io *sim, const char *name, int required)
 {
     sl_dataref ref = sim->find(sim->ctx, name);
@@ -356,6 +386,9 @@ sl_adapter *sl_adapter_generic(const sl_sim_io *sim)
     g_adapter.set_chocks = generic_set_chocks;
     g_adapter.set_gpu = generic_set_gpu;
     g_adapter.chocks_state = generic_chocks_state;
+    g_adapter.datarefs = k_datarefs;
+    g_adapter.commands = k_commands;
+    g_adapter.base = NULL;
     g_adapter.ext_pwr_switch = generic_ext_pwr_switch;
     g_adapter.sim = sim;
     g_adapter.priv = &g_refs;

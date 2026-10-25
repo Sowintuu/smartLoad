@@ -60,3 +60,13 @@ def test_profile_text():
     assert display.profile_text(
         {"profile": {"id": "toliss-a319", "name": "ToLiss A319",
                      "status": "tested"}}) == "profile ToLiss A319 (tested)"
+
+
+def test_probe_lines():
+    lines = display.probe_lines({
+        "adapter": "toliss", "missing": 1,
+        "items": [{"name": "a", "found": True},
+                  {"name": "AirbusFBW/X", "found": False}]})
+    assert lines[0] == ("Dataref probe (toliss adapter): 2 checked, "
+                        "1 missing (details in smartLoad.log)", "warning")
+    assert lines[1] == ("Not found: AirbusFBW/X", "warning")

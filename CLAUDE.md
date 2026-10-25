@@ -16,8 +16,8 @@ protocol, milestones and open points).
   generic adapter verified with the Laminar A330 (loading, X-Plane 12
   native chocks/GPU, arrival/departure rules); ToLiss A319/A346 interface
   verified (SPEC 9.2, dumps in `docs/toliss/`).
-- M4: ToLiss adapter and profiles done and verified in the sim; dataref
-  probe and profile export still open. Then M5, M6 (Windows/macOS, CI, release). Not yet tested in the sim:
+- M4 done (ToLiss adapter, profiles, dataref probe, profile export), verified
+  in the sim. Next: M5, M6 (Windows/macOS, CI, release). Not yet tested in the sim:
   UI window against X-Plane (part 2), SimBrief, pause, engine start.
 
 ## Working with the simulator
@@ -29,7 +29,9 @@ protocol, milestones and open points).
   engines off). The plugin protocol is on port 52525 (only answers while a
   flight runs, not in the main menu).
 - A new plugin build needs an X-Plane restart (`sim/operation/quit`, then
-  start again); `install_linux.sh` unlinks the old `.xpl` first.
+  start again); `install_linux.sh` unlinks the old `.xpl` first. Before
+  starting, wait until no socket on port 8086 is left (`ss -tan`, TIME_WAIT
+  ~60 s), otherwise X-Plane runs without Web API and shows an alert.
 
 ## Layout
 

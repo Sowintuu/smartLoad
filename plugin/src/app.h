@@ -12,6 +12,7 @@
 #include "config.h"
 #include "sim_io.h"
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define SL_PROTOCOL_VERSION 1
@@ -46,6 +47,18 @@ void sl_app_aircraft_changed(sl_app *app);
  */
 #define SL_APP_SETTLE_S 3.0
 void sl_app_aircraft_loaded(sl_app *app);
+
+/*
+ * Dataref probe of the active adapter: logged, and returned as JSON
+ * (caller frees; NULL without adapter).
+ */
+cJSON *sl_app_probe(sl_app *app);
+
+/*
+ * Writes a profile skeleton of the current aircraft to
+ * <plugin folder>/exports/. Returns 0 and the file in path_out.
+ */
+int sl_app_export_profile(sl_app *app, char *path_out, size_t size);
 
 /* Commands for X-Plane key bindings and the menu (docs/SPEC.md, 5.4). */
 typedef enum sl_command {

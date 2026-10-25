@@ -101,10 +101,12 @@ def find_devhost():
 class DevHost:
     """The C plugin core with a mock simulator, controlled via stdin."""
 
-    def __init__(self):
+    def __init__(self, folder):
         self.port = free_port()
+        self.folder = folder  # plugin folder: options, profiles, exports
         self.proc = subprocess.Popen(
-            [str(find_devhost()), "--port", str(self.port)],
+            [str(find_devhost()), "--port", str(self.port),
+             "--dir", str(folder)],
             stdin=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         time.sleep(0.2)
 
@@ -123,7 +125,7 @@ requires_devhost = pytest.mark.skipif(
 
 
 @pytest.fixture
-def devhost():
-    host = DevHost()
+def devhost(tmp_path):
+    host = DevHost(tmp_path)
     yield host
     host.stop()

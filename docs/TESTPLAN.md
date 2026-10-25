@@ -59835,3 +59835,5 @@ d| 4.x | ❌→✅ Generic GPU: the A330 resets `sim/cockpit/electrical/gpu_on` 
 | A346 | ✅ HGW variant from sim MTOW 381018 kg; DOW 185500 kg (= manual OWE); fuel 1500 kg/min from profile; instant: `m_fixed` 64558.5 kg = expected, CG 25.4 %. |
 | – | ❌→✅ MLW warning without trip fuel (landing weight was taken as TOW); now unknown → no MLW check. |
 | – | Note: restarting X-Plane while the old process still holds port 8086 leaves the Web API off; wait for the process to end. |
+| probe | ✅ protocol `probe` on the A319: 31 items, 0 missing (int arrays read); `export_profile` → `exports/a319.json`, valid. Menu items not clicked (no GUI access). |
+| – | Restart note: closed Web API connections keep port 8086 in TIME_WAIT for ~60 s; X-Plane started earlier shows a "port unavailable" alert and runs without Web API. |

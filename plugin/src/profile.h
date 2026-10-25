@@ -100,6 +100,16 @@ int sl_profile_find(sl_profile *out, const sl_aircraft_info *info,
 void sl_profile_apply(const sl_profile *p, sl_layout *layout);
 
 /*
+ * Writes a profile skeleton for the aircraft (sim values and the current
+ * layout) to <dir>/<id>.json, creating dir. The result is a valid profile;
+ * values the sim does not know (MZFW, MLW, seats, hold limits) are left
+ * out for the user to fill in. Returns 0 and the file in path_out.
+ */
+int sl_profile_export(const sl_aircraft_info *info, const sl_layout *layout,
+                      const char *adapter, const char *dir, char *path_out,
+                      size_t size);
+
+/*
  * Small regular expressions: literals, '.', '*', '^', '$' and '\' escapes,
  * case-insensitive, matching anywhere in text unless anchored.
  */

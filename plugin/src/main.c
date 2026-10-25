@@ -64,7 +64,7 @@ static const struct {
 static XPLMDataRef g_datarefs[DR_COUNT];
 
 /* Menu items handled by the menu callback (others run commands). */
-enum { MENU_RELOAD_AIRCRAFT = 1 };
+enum { MENU_RELOAD_AIRCRAFT = 1, MENU_PROBE, MENU_EXPORT };
 
 static void log_to_xplane(const char *line)
 {
@@ -230,9 +230,25 @@ static int command_handler(XPLMCommandRef cmd, XPLMCommandPhase phase,
 
 static void menu_handler(void *menu_ref, void *item_ref)
 {
+    char path[1024];
+
     (void)menu_ref;
-    if ((intptr_t)item_ref == MENU_RELOAD_AIRCRAFT && g_app != NULL) {
+    if (g_app == NULL) {
+        return;
+    }
+    switch ((intptr_t)item_ref) {
+    case MENU_RELOAD_AIRCRAFT:
         sl_app_aircraft_changed(g_app);
+        break;
+    case MENU_PROBE:
+        /* The result is in smartLoad.log. */
+        cJSON_Delete(sl_app_probe(g_app));
+        break;
+    case MENU_EXPORT:
+        sl_app_export_profile(g_app, path, sizeof(path));
+        break;
+    default:
+        break;
     }
 }
 
@@ -260,6 +276,10 @@ static void create_commands_and_menu(void)
     XPLMAppendMenuSeparator(g_menu);
     XPLMAppendMenuItem(g_menu, "Reload aircraft",
                        (void *)(intptr_t)MENU_RELOAD_AIRCRAFT, 0);
+    XPLMAppendMenuItem(g_menu, "Run dataref probe (smartLoad.log)",
+                       (void *)(intptr_t)MENU_PROBE, 0);
+    XPLMAppendMenuItem(g_menu, "Export aircraft profile",
+                       (void *)(intptr_t)MENU_EXPORT, 0);
 }
 
 static float flight_loop(float elapsed_since_last_call,

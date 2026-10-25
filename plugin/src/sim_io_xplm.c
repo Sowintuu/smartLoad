@@ -136,6 +136,13 @@ static void xp_set_vf(void *ctx, sl_dataref ref, const float *values,
     }
 }
 
+static int xp_dataref_info(void *ctx, sl_dataref ref, int *writable)
+{
+    (void)ctx;
+    *writable = ref != NULL && XPLMCanWriteDataRef(ref);
+    return ref != NULL ? (int)XPLMGetDataRefTypes(ref) : 0;
+}
+
 static sl_simcmd xp_find_command(void *ctx, const char *name)
 {
     (void)ctx;
@@ -181,6 +188,7 @@ sl_sim_io sl_sim_xplm_init(void)
     io.get_vf = xp_get_vf;
     io.get_vi = xp_get_vi;
     io.set_vf = xp_set_vf;
+    io.dataref_info = xp_dataref_info;
     io.find_command = xp_find_command;
     io.command_once = xp_command_once;
     return io;

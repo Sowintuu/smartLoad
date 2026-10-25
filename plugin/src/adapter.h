@@ -44,6 +44,11 @@ struct sl_adapter {
     int (*chocks_state)(sl_adapter *ad);
     /* EXT PWR switch in the cockpit: 1 on, 0 off, -1 unknown. */
     int (*ext_pwr_switch)(sl_adapter *ad);
+    /* Names the adapter uses (NULL-terminated), for the dataref probe;
+     * base: adapter whose names are used as well (may be NULL). */
+    const char *const *datarefs;
+    const char *const *commands;
+    const sl_adapter *base;
     /* Set by init: the aircraft shows chocks / GPU itself. */
     int has_chocks;
     int has_gpu;

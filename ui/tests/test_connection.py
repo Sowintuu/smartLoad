@@ -97,7 +97,8 @@ def test_against_c_devhost(qapp, devhost):
         replies = []
         conn.send("probe", on_reply=replies.append)
         assert wait_until(lambda: bool(replies))
-        assert replies[0]["payload"]["code"] == "not_implemented"
+        assert replies[0]["type"] == "probe_result"
+        assert replies[0]["payload"]["missing"] == 0
         states_before = sum(m["type"] == "state" for m in messages)
         wait_until(lambda: False, 1.2)
         assert sum(m["type"] == "state" for m in messages) > states_before

@@ -10,6 +10,7 @@
 #include "ground.h"
 #include "log.h"
 #include "net.h"
+#include "probe.h"
 #include "profile.h"
 #include "turn.h"
 
@@ -54,7 +55,8 @@ struct sl_app {
     int ext_pwr;  /* EXT PWR switch: -1 unknown */
     double setup_in;        /* > 0: setup pending (sl_app_aircraft_loaded) */
     double chocks_sync_in;  /* s until chocks are read back from the sim */
-    char profiles_dir[1024];  /* "" = none */
+    char plugin_dir[1024];    /* folder of smartLoad.json, "" = none */
+    char profiles_dir[1100];  /* "" = none */
     sl_profile profile;
     int has_profile;
     /* "flight" and "plan" objects of the loadsheet, echoed in the state */
@@ -1139,11 +1141,6 @@ static const char *const k_command_types[] = {
     "instant", "set_time_factor", "ground", "ready_for_departure", NULL
 };
 
-/* Message types of later milestones; answered with not_implemented. */
-static const char *const k_planned_types[] = {
-    "probe", "export_profile", NULL
-};
-
 static int in_list(const char *const *list, const char *type)
 {
     int i;
@@ -1201,9 +1198,24 @@ static void on_line(void *user, int client_id, const char *line, size_t len)
         handle_set_options(app, client_id, req_id, payload);
     } else if (in_list(k_command_types, type->valuestring)) {
         handle_command(app, client_id, req_id, type->valuestring, payload);
-    } else if (in_list(k_planned_types, type->valuestring)) {
-        send_error(app, client_id, req_id, "not_implemented",
-                   "Not implemented in this plugin version");
+    } else if (strcmp(type->valuestring, "probe") == 0) {
+        cJSON *result = sl_app_probe(app);
+        if (result != NULL) {
+            send_msg(app, client_id, "probe_result", result, req_id);
+        } else {
+            send_error(app, client_id, req_id, "no_aircraft",
+                       "No aircraft adapter");
+        }
+    } else if (strcmp(type->valuestring, "export_profile") == 0) {
+        char path[SL_PROFILE_PATH_LEN];
+        if (sl_app_export_profile(app, path, sizeof(path)) == 0) {
+            cJSON *p = cJSON_CreateObject();
+            cJSON_AddStringToObject(p, "file", path);
+            send_msg(app, client_id, "export_result", p, req_id);
+        } else {
+            send_error(app, client_id, req_id, "export_failed",
+                       "Profile could not be written (see smartLoad.log)");
+        }
     } else {
         send_error(app, client_id, req_id, "unknown_type",
                    "Unknown message type");
@@ -1242,8 +1254,10 @@ sl_app *sl_app_create(const sl_config *cfg, const sl_sim_io *sim,
         }
         if (slash != NULL) {
             /* Shipped profiles live next to smartLoad.json. */
+            snprintf(app->plugin_dir, sizeof(app->plugin_dir), "%.*s",
+                     (int)(slash - cfg_path), cfg_path);
             snprintf(app->profiles_dir, sizeof(app->profiles_dir),
-                     "%.*s/profiles", (int)(slash - cfg_path), cfg_path);
+                     "%s/profiles", app->plugin_dir);
         }
     }
     setup_aircraft(app);
@@ -1366,6 +1380,26 @@ void sl_app_aircraft_changed(sl_app *app)
     setup_aircraft(app);
     broadcast_msg(app, "aircraft", aircraft_payload(app));
     broadcast_state(app);
+}
+
+cJSON *sl_app_probe(sl_app *app)
+{
+    return app->adapter != NULL ? sl_probe_run(app->adapter, &app->sim)
+                                : NULL;
+}
+
+int sl_app_export_profile(sl_app *app, char *path_out, size_t size)
+{
+    char dir[1100];
+
+    if (app->plugin_dir[0] == '\0' || app->adapter == NULL) {
+        SL_ERROR("export: no plugin folder or aircraft");
+        return -1;
+    }
+    /* Not in profiles/: an export is a draft, not used until moved. */
+    snprintf(dir, sizeof(dir), "%s/exports", app->plugin_dir);
+    return sl_profile_export(&app->aircraft, &app->layout,
+                             app->adapter->name, dir, path_out, size);
 }
 
 void sl_app_aircraft_loaded(sl_app *app)
