@@ -1,0 +1,72 @@
+# smartLoad CI: plugin build + C tests (also with sanitizers), UI lint +
+# tests (end-to-end against the dev host), plugin as build artifact.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache X-Plane SDK download
+        uses: actions/cache@v4
+        with:
+          path: plugin/build/_deps/xpsdk-subbuild/xpsdk-populate-prefix/src
+          key: xpsdk-411
+
+      - name: Configure
+        run: cmake -S plugin -B plugin/build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build plugin/build --parallel
+
+      - name: C unit tests
+        run: ctest --test-dir plugin/build --output-on-failure
+
+      - name: C unit tests with sanitizers
+        run: |
+          cmake -S plugin -B build-asan -DSMARTLOAD_BUILD_PLUGIN=OFF \
+                -DCMAKE_BUILD_TYPE=Debug \
+                -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=undefined"
+          cmake --build build-asan --parallel
+          ctest --test-dir build-asan --output-on-failure
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Qt runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 \
+            libglib2.0-0
+
+      - name: Install UI
+        run: python -m pip install -e "ui[dev]"
+
+      - name: Lint (flake8)
+        working-directory: ui
+        run: python -m flake8 smartload_ui tests tools ../scripts/sim
+
+      - name: UI tests
+        working-directory: ui
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q
+
+      - name: Package plugin
+        run: |
+          mkdir -p dist
+          cmake --install plugin/build --prefix dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smartLoad-plugin-linux
+          path: dist/smartLoad

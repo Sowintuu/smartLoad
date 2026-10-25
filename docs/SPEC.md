@@ -1310,19 +1310,22 @@ smartLoad/
   tests also run with AddressSanitizer/UBSan.
 - Python: PEP 8 checked with flake8.
 
-### 16.3 Continuous integration (planned)
+### 16.3 Continuous integration
 
-GitHub Actions are added when they are needed (at the latest for M6).
-Local builds are used until then. Plan:
+`.github/workflows/ci.yml` (added 2026-10-25, job `linux`, ubuntu-24.04):
+configure (SDK download, cached), build plugin + tests + dev host,
+`ctest`; second build with ASan/UBSan; Python 3.12, Qt system libraries,
+`pip install -e ui[dev]`, flake8 (UI and `scripts/sim`), pytest
+(offscreen, end-to-end against the dev host); the installed
+`smartLoad/` folder (lin_x64 + profiles) is uploaded as artifact.
+Triggers: push to `main`, pull requests, manual.
+
+Still planned:
 
 | Job | Runner | Steps |
 |---|---|---|
-| `plugin-linux` | ubuntu-latest | configure (SDK download, cached), build plugin + tests + dev host, `ctest`; second build with ASan/UBSan |
-| `ui` | ubuntu-latest, Python 3.10 and latest | install Qt system libraries, build dev host, `pip install -e ui[dev]`, flake8, pytest (offscreen) |
-| `plugin-windows` / `plugin-macos` | windows-latest / macos-latest | from M6: build `win_x64` / `mac_x64` (universal) |
+| `plugin-windows` / `plugin-macos` | windows-latest / macos-latest | M6: build `win_x64` / `mac_x64` (universal) |
 | `release` | on tag `v*` | zip `smartLoad/` (all platforms + profiles) and the UI package, attach to a GitHub release |
-
-Triggers: push to `main`, pull requests, tags.
 
 ### 16.2 Test session with X-Plane (later)
 
