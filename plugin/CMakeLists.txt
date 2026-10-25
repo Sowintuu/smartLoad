@@ -16,8 +16,14 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(SMARTLOAD_BUILD_PLUGIN "Build the X-Plane plugin (needs the X-Plane SDK)" ON)
-option(SMARTLOAD_BUILD_TESTS "Build unit tests" ON)
-option(SMARTLOAD_BUILD_DEVHOST "Build the development host" ON)
+# Tests and dev host use POSIX sockets/files: not on Windows (yet).
+if(WIN32)
+    set(SL_POSIX_TOOLS OFF)
+else()
+    set(SL_POSIX_TOOLS ON)
+endif()
+option(SMARTLOAD_BUILD_TESTS "Build unit tests" ${SL_POSIX_TOOLS})
+option(SMARTLOAD_BUILD_DEVHOST "Build the development host" ${SL_POSIX_TOOLS})
 option(SMARTLOAD_FETCH_SDK "Download the X-Plane SDK if XPSDK_DIR is not set" ON)
 set(XPSDK_DIR "" CACHE PATH "X-Plane SDK folder (the one containing CHeaders/)")
 set(SMARTLOAD_SDK_URL
@@ -25,16 +31,22 @@ set(SMARTLOAD_SDK_URL
     CACHE STRING "Download URL of the X-Plane SDK")
 
 if(WIN32)
-    message(FATAL_ERROR "Windows is not supported yet (milestone M6)")
+    # Windows 7 API (inet_pton), no warnings for the standard C functions.
+    add_compile_definitions(_WIN32_WINNT=0x0601 WIN32_LEAN_AND_MEAN
+                            _CRT_SECURE_NO_WARNINGS NOMINMAX)
+else()
+    # POSIX functions (localtime_r, clock_gettime, nanosleep) with C11.
+    add_compile_definitions(_POSIX_C_SOURCE=200809L)
 endif()
-
-# POSIX functions (localtime_r, clock_gettime, nanosleep) with strict C11.
-add_compile_definitions(_POSIX_C_SOURCE=200809L)
 if(APPLE)
     add_compile_definitions(_DARWIN_C_SOURCE)
 endif()
 
-set(SL_WARNINGS -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes)
+if(MSVC)
+    set(SL_WARNINGS /W4)
+else()
+    set(SL_WARNINGS -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes)
+endif()
 
 # ---- third party -----------------------------------------------------------
 
@@ -64,7 +76,9 @@ target_include_directories(smartload_core PUBLIC src)
 target_compile_definitions(smartload_core PUBLIC SL_VERSION="${PROJECT_VERSION}")
 target_compile_options(smartload_core PRIVATE ${SL_WARNINGS})
 target_link_libraries(smartload_core PUBLIC cjson)
-if(NOT APPLE)
+if(WIN32)
+    target_link_libraries(smartload_core PUBLIC ws2_32)
+elseif(NOT APPLE)
     target_link_libraries(smartload_core PUBLIC m)
 endif()
 
@@ -91,6 +105,8 @@ if(SMARTLOAD_BUILD_PLUGIN)
 
     if(APPLE)
         set(SL_XPL_DIR mac_x64)
+    elseif(WIN32)
+        set(SL_XPL_DIR win_x64)
     else()
         set(SL_XPL_DIR lin_x64)
     endif()
@@ -110,6 +126,10 @@ if(SMARTLOAD_BUILD_PLUGIN)
         target_compile_definitions(smartLoad PRIVATE APL=1 IBM=0 LIN=0)
         target_link_libraries(smartLoad PRIVATE
             "-F${XPSDK_DIR}/Libraries/Mac" "-framework XPLM")
+    elseif(WIN32)
+        target_compile_definitions(smartLoad PRIVATE APL=0 IBM=1 LIN=0)
+        target_link_libraries(smartLoad PRIVATE
+            "${XPSDK_DIR}/Libraries/Win/XPLM_64.lib")
     else()
         target_compile_definitions(smartLoad PRIVATE APL=0 IBM=0 LIN=1)
     endif()
@@ -120,6 +140,15 @@ if(SMARTLOAD_BUILD_PLUGIN)
         SUFFIX ".xpl"
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/smartLoad/${SL_XPL_DIR}"
     )
+    if(WIN32)
+        # MODULE libraries are "LIBRARY" outputs; also cover configs.
+        foreach(cfg Debug Release RelWithDebInfo MinSizeRel)
+            string(TOUPPER ${cfg} CFG)
+            set_target_properties(smartLoad PROPERTIES
+                LIBRARY_OUTPUT_DIRECTORY_${CFG}
+                "${CMAKE_BINARY_DIR}/smartLoad/${SL_XPL_DIR}")
+        endforeach()
+    endif()
 
     # cmake --install build --prefix "<X-Plane 12>/Resources/plugins"
     install(TARGETS smartLoad LIBRARY DESTINATION "smartLoad/${SL_XPL_DIR}")

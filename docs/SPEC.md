@@ -1334,11 +1334,17 @@ configure (SDK download, cached), build plugin + tests + dev host,
 `smartLoad/` folder (lin_x64 + profiles) is uploaded as artifact.
 Triggers: push to `main`, pull requests, manual.
 
+Job `windows` (windows-2022, MSVC): builds `win_x64/smartLoad.xpl`
+(links `XPLM_64.lib`, Winsock); the unit tests and the dev host use POSIX
+and are not built on Windows yet. Job `macos` (macos-14): universal
+`mac_x64/smartLoad.xpl` (x86_64 + arm64) and the C tests. Both upload the
+plugin folder as artifact. The Windows/macOS code was written without a
+local compiler (2026-10-25): the first CI run is its first build.
+
 Still planned:
 
 | Job | Runner | Steps |
 |---|---|---|
-| `plugin-windows` / `plugin-macos` | windows-latest / macos-latest | M6: build `win_x64` / `mac_x64` (universal) |
 | `release` | on tag `v*` | zip `smartLoad/` (all platforms + profiles) and the UI package, attach to a GitHub release |
 
 ### 16.2 Test session with X-Plane (later)
@@ -1372,7 +1378,7 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | M5 | Expert view (zones, holds, doors), doors control, distribution modes, payload stations, CG, external change detection. | done (sim-verified on the ToLiss A319, 2026-10-25) |
 | M5b | Expert extras: bulk/ULD rates, per-door rates, fuel density/litres, single operations, seed, adapter override, raw phase inputs (no-shows dropped). | done (unit/e2e tests) |
 | T1 | **Test session with X-Plane** (Linux), fix datarefs and tuning. | done 2026-10-25 (TESTPLAN results) |
-| M6 | Windows and macOS builds, CI, packaging, README/user guide, first public release (GPL). | |
+| M6 | Windows and macOS builds, CI, packaging, README/user guide, first public release (GPL). | CI (Linux, Windows, macOS) and Windows port (Winsock) written, unverified until the first CI run; packaging, guide, release open |
 
 ---
 

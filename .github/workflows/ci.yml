@@ -70,3 +70,50 @@ jobs:
         with:
           name: smartLoad-plugin-linux
           path: dist/smartLoad
+
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure (MSVC)
+        run: cmake -S plugin -B plugin/build -A x64
+
+      - name: Build
+        run: cmake --build plugin/build --config Release --parallel
+
+      - name: Check the plugin file
+        shell: bash
+        run: test -f plugin/build/smartLoad/win_x64/smartLoad.xpl
+
+      - name: Package plugin
+        run: cmake --install plugin/build --config Release --prefix dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smartLoad-plugin-windows
+          path: dist/smartLoad
+
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure (universal binary)
+        run: >
+          cmake -S plugin -B plugin/build -DCMAKE_BUILD_TYPE=Release
+          "-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64"
+
+      - name: Build
+        run: cmake --build plugin/build --parallel
+
+      - name: C unit tests
+        run: ctest --test-dir plugin/build --output-on-failure
+
+      - name: Package plugin
+        run: cmake --install plugin/build --prefix dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smartLoad-plugin-macos
+          path: dist/smartLoad
