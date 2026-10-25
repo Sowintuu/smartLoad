@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "id": "toliss-a346",
+  "name": "ToLiss A340-600",
+  "status": "untested",
+  "adapter": "toliss",
+  "source": "ToLiss A340-600 V1.5 aircraft and simulation manuals (weights, seats, holds, tanks); fuel rate: typical widebody hydrant refuelling",
+  "match": { "acf_file": "^a340-600.*\\.acf$", "icao": ["A346"] },
+
+  "weights": {
+    "mzfw_kg": 245000,
+    "mtow_kg": 368000,
+    "mlw_kg": 259000,
+    "variants": [
+      { "name": "HGW", "min_sim_mtow_kg": 375000,
+        "mzfw_kg": 251000, "mtow_kg": 380000, "mlw_kg": 265000 }
+    ]
+  },
+
+  "cabin": {
+    "zones": [
+      { "id": "FWD", "name": "Forward cabin", "seats": 220 },
+      { "id": "AFT", "name": "Aft cabin", "seats": 220 }
+    ]
+  },
+
+  "holds": [
+    { "id": "FWD", "name": "Forward hold", "max_kg": 30482 },
+    { "id": "AFT", "name": "Aft + bulk hold", "max_kg": 26329 }
+  ],
+
+  "fuel": {
+    "rate_kg_min": 1500,
+    "tanks": [
+      { "index": 0, "name": "Center" },
+      { "index": 1, "name": "Inner 2" },
+      { "index": 2, "name": "Inner 3" },
+      { "index": 3, "name": "Inner 1" },
+      { "index": 4, "name": "Inner 4" },
+      { "index": 5, "name": "Left outer" },
+      { "index": 6, "name": "Right outer" },
+      { "index": 7, "name": "Trim" }
+    ],
+    "sequence": [[1, 2, 3, 4, 5, 6], [0, 7]]
+  },
+
+  "toliss": { "apply_interval_s": 2, "ext_pwr_index": 3 }
+}

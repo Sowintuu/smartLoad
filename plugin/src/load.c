@@ -107,7 +107,7 @@ void sl_limits_effective(const sl_layout *layout, const sl_loadsheet *sheet,
 
     out->mzfw_kg = layout->mzfw_kg;
     out->mtow_kg = layout->mtow_kg;
-    out->mlw_kg = 0.0;
+    out->mlw_kg = layout->mlw_kg;
     out->fuel_capacity_kg = sl_layout_fuel_capacity(layout);
     out->seats = seats;
     if (sheet != NULL) {
@@ -129,7 +129,10 @@ void sl_weights_compute(const sl_load *load, const sl_layout *layout,
     out->fuel = sl_load_fuel(load, layout);
     out->ramp = out->zfw + out->fuel;
     out->tow = out->ramp - (sheet != NULL ? sheet->taxi_fuel_kg : 0.0);
-    out->law = out->tow - (sheet != NULL ? sheet->trip_fuel_kg : 0.0);
+    /* Without trip fuel the landing weight is unknown, not the TOW. */
+    out->law = sheet != NULL && sheet->trip_fuel_kg > 0.0
+                   ? out->tow - sheet->trip_fuel_kg
+                   : 0.0;
 }
 
 int sl_limits_exceeded(const sl_weights *w, int pax, const sl_limits *lim)

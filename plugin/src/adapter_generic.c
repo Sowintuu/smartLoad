@@ -251,13 +251,18 @@ static void generic_read_load(sl_adapter *ad, const sl_layout *layout,
 }
 
 static void generic_write_load(sl_adapter *ad, const sl_layout *layout,
-                               const double *fuel_kg, double payload_kg)
+                               const sl_load *load, double pax_weight_kg,
+                               double bag_weight_kg, int final)
 {
+    const double *fuel_kg = load->fuel_kg;
+    double payload_kg =
+        sl_load_payload(load, layout, pax_weight_kg, bag_weight_kg);
     const sl_sim_io *sim = ad->sim;
     generic_refs *r = ad->priv;
     float fuel[XP_TANKS] = {0};
     int i;
 
+    (void)final; /* written at once */
     /* Keep tanks smartLoad does not manage as they are. */
     sim->get_vf(sim->ctx, r->m_fuel, fuel, 0, XP_TANKS);
     for (i = 0; i < layout->n_tanks; i++) {
@@ -346,6 +351,8 @@ sl_adapter *sl_adapter_generic(const sl_sim_io *sim)
     g_adapter.read_phase = generic_read_phase;
     g_adapter.read_load = generic_read_load;
     g_adapter.write_load = generic_write_load;
+    g_adapter.read_payload = NULL;
+    g_adapter.update = NULL;
     g_adapter.set_chocks = generic_set_chocks;
     g_adapter.set_gpu = generic_set_gpu;
     g_adapter.chocks_state = generic_chocks_state;

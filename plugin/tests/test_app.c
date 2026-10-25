@@ -551,8 +551,110 @@ static void test_deferred_setup(void)
     sl_app_destroy(app);
 }
 
+#define SET_WEIGHT_CMD "AirbusFBW/SetWeightAndCG"
+
+/* A ToLiss as the mock shows it: last loading kept (97 pax). */
+static sl_sim_io make_toliss(sl_sim_mock *mock)
+{
+    sl_sim_io sim = sl_sim_mock_init(mock);
+
+    snprintf(mock->aircraft.author, sizeof(mock->aircraft.author),
+             "Gliding Kiwi");
+    sl_sim_mock_define(mock, "AirbusFBW/NoPax", 1);
+    sl_sim_mock_set(mock, "AirbusFBW/NoPax", 0, 97.0f);
+    sl_sim_mock_define(mock, "AirbusFBW/PaxDistrib", 1);
+    sl_sim_mock_define(mock, "AirbusFBW/FwdCargo", 1);
+    sl_sim_mock_define(mock, "AirbusFBW/AftCargo", 1);
+    sl_sim_mock_define(mock, "AirbusFBW/WriteFOB", 1);
+    sl_sim_mock_define(mock, "AirbusFBW/Chocks", 1);
+    sl_sim_mock_define(mock, "AirbusFBW/EnableExternalPower", 1);
+    sl_sim_mock_define(mock, "AirbusFBW/ElecOHPArray", 16);
+    sl_sim_mock_define_command(mock, SET_WEIGHT_CMD);
+    sl_sim_mock_set(mock, "sim/flightmodel/weight/m_fixed", 0, 11500.0f);
+    return sim;
+}
+
+static void test_toliss(void)
+{
+    sl_sim_mock mock;
+    sl_sim_io sim = make_toliss(&mock);
+    sl_config cfg;
+    sl_app *app;
+    test_client c;
+    cJSON *msg;
+    sl_status st;
+    int applies;
+
+    sl_config_defaults(&cfg);
+    cfg.port = 0;
+    app = sl_app_create(&cfg, &sim, NULL);
+
+    /* Parked: emptied through the ToLiss interface; crew/catering (1800 kg
+     * in m_fixed) count as DOW. */
+    CHECK(sl_sim_mock_get(&mock, "AirbusFBW/NoPax", 0) == 0.0f);
+    CHECK(sl_sim_mock_command_count(&mock, SET_WEIGHT_CMD) == 1);
+    CHECK(sl_sim_mock_get(&mock, "sim/flightmodel/weight/m_fixed", 0)
+          == 1800.0f);
+    CHECK(sl_sim_mock_get(&mock, "AirbusFBW/Chocks", 0) == 1.0f);
+    CHECK(sl_sim_mock_get(&mock, "AirbusFBW/EnableExternalPower", 0)
+          == 1.0f);
+
+    connect_and_greet(&c, app);
+    msg = expect(&c, app, "aircraft");
+    CHECK(msg != NULL && strcmp(payload_str(msg, "adapter"), "toliss") == 0);
+    CHECK(num_at(msg, "limits.oew_kg") == 40800.0 + 1800.0);
+    cJSON_Delete(msg);
+
+    /* Real-time loading: applied at most every 2 s. */
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_loadsheet\",\"id\":1,\"payload\":"
+                         "{\"pax\":100,\"cargo_kg\":1000,"
+                         "\"block_fuel_kg\":5000}}\n")));
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_time_factor\",\"id\":2,"
+                         "\"payload\":{\"factor\":10}}\n")));
+    CHECK(is_ack(request(&c, app, "{\"type\":\"start\",\"id\":3}\n")));
+    applies = sl_sim_mock_command_count(&mock, SET_WEIGHT_CMD);
+    tick(app, &mock, 20.0);
+    applies = sl_sim_mock_command_count(&mock, SET_WEIGHT_CMD) - applies;
+    CHECK(applies >= 5 && applies <= 11);
+
+    /* Finish: final values at once, with the mass of smartLoad's load:
+     * holds = 100 bags x 15 + 1000 + 100 x (84 - 100) = 900 kg. */
+    CHECK(is_ack(request(&c, app, "{\"type\":\"instant\",\"id\":4}\n")));
+    sl_app_status(app, &st);
+    CHECK(st.state == SL_STATE_LOADED);
+    CHECK(sl_sim_mock_get(&mock, "AirbusFBW/NoPax", 0) == 100.0f);
+    CHECK(fabs(sl_sim_mock_get(&mock, "AirbusFBW/FwdCargo", 0)
+               + sl_sim_mock_get(&mock, "AirbusFBW/AftCargo", 0) - 900.0)
+          < 0.5);
+    CHECK(fabs(sl_sim_mock_get(&mock, "sim/flightmodel/weight/m_fixed", 0)
+               - (1800.0 + 100 * 84.0 + 100 * 15.0 + 1000.0))
+          < 0.5);
+    CHECK(sl_sim_mock_get(&mock, "AirbusFBW/WriteFOB", 0) >= 5000.0f);
+    CHECK(sl_sim_mock_get(&mock, "AirbusFBW/PaxDistrib", 0) > 0.3f
+          && sl_sim_mock_get(&mock, "AirbusFBW/PaxDistrib", 0) < 0.7f);
+
+    /* EXT PWR pushbutton from ElecOHPArray[3]. */
+    sl_sim_mock_set(&mock, "AirbusFBW/ElecOHPArray", 3, 1.0f);
+    msg = get_state(&c, app);
+    CHECK(bool_at(msg, "ext_pwr"));
+    cJSON_Delete(msg);
+    close(c.fd);
+    sl_app_destroy(app);
+
+    /* Not a ToLiss although its datarefs exist (flown earlier). */
+    sim = make_toliss(&mock);
+    snprintf(mock.aircraft.author, sizeof(mock.aircraft.author), "Laminar");
+    app = sl_app_create(&cfg, &sim, NULL);
+    CHECK(sl_sim_mock_get(&mock, "AirbusFBW/NoPax", 0) == 97.0f);
+    CHECK(sl_sim_mock_command_count(&mock, SET_WEIGHT_CMD) == 0);
+    sl_app_destroy(app);
+}
+
 void test_app(void)
 {
+    test_toliss();
     test_deferred_setup();
     test_ground_services();
     test_limits_and_plan();

@@ -53,3 +53,10 @@ def test_format_xplane_version():
     assert display.format_xplane_version(12431) == "12.4.3"
     assert display.format_xplane_version(12000) == "12.0.0"
     assert display.format_xplane_version(None) == "?"
+
+
+def test_profile_text():
+    assert display.profile_text({"profile": None}) == "no profile"
+    assert display.profile_text(
+        {"profile": {"id": "toliss-a319", "name": "ToLiss A319",
+                     "status": "tested"}}) == "profile ToLiss A319 (tested)"

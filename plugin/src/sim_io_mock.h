@@ -54,6 +54,12 @@ void sl_sim_mock_remove(sl_sim_mock *mock, const char *name);
 void sl_sim_mock_set(sl_sim_mock *mock, const char *name, int index,
                      float value);
 float sl_sim_mock_get(const sl_sim_mock *mock, const char *name, int index);
+/*
+ * Adds a command. "AirbusFBW/SetWeightAndCG" acts like ToLiss: m_fixed =
+ * 1800 + NoPax x 100 + FwdCargo + AftCargo, WriteFOB spread over the tanks
+ * by capacity ratio.
+ */
+void sl_sim_mock_define_command(sl_sim_mock *mock, const char *name);
 /* How often a command was run; -1 if the mock does not have it. */
 int sl_sim_mock_command_count(const sl_sim_mock *mock, const char *name);
 

@@ -77,8 +77,11 @@ static void xp_aircraft_info(void *ctx, sl_aircraft_info *out)
 
 static sl_dataref xp_find(void *ctx, const char *name)
 {
+    XPLMDataRef ref = XPLMFindDataRef(name);
+
     (void)ctx;
-    return XPLMFindDataRef(name);
+    /* Datarefs of an aircraft flown earlier stay findable but orphaned. */
+    return ref != NULL && XPLMIsDataRefGood(ref) ? ref : NULL;
 }
 
 static int xp_get_i(void *ctx, sl_dataref ref)

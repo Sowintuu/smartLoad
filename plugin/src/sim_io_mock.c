@@ -218,6 +218,25 @@ static void set_chocks(sl_sim_mock *mock, float on)
     }
 }
 
+/* ToLiss: crew and catering in m_fixed, 100 kg per passenger. */
+static void toliss_set_weight(sl_sim_mock *mock)
+{
+    float fob = sl_sim_mock_get(mock, "AirbusFBW/WriteFOB", 0);
+    int i;
+
+    sl_sim_mock_set(mock, "sim/flightmodel/weight/m_fixed", 0,
+                    1800.0f
+                        + sl_sim_mock_get(mock, "AirbusFBW/NoPax", 0) * 100.0f
+                        + sl_sim_mock_get(mock, "AirbusFBW/FwdCargo", 0)
+                        + sl_sim_mock_get(mock, "AirbusFBW/AftCargo", 0));
+    for (i = 0; i < 9; i++) {
+        sl_sim_mock_set(mock, "sim/flightmodel/weight/m_fuel", i,
+                        fob * sl_sim_mock_get(
+                                  mock, "sim/aircraft/overflow/acf_tank_rat",
+                                  i));
+    }
+}
+
 static void mock_command_once(void *ctx, sl_simcmd cmd)
 {
     sl_sim_mock *mock = ctx;
@@ -236,12 +255,14 @@ static void mock_command_once(void *ctx, sl_simcmd cmd)
         sl_sim_mock_set(mock, volts, 0,
                         sl_sim_mock_get(mock, volts, 0) > 0.0f ? 0.0f
                                                                : 115.0f);
+    } else if (strcmp(c->name, "AirbusFBW/SetWeightAndCG") == 0) {
+        toliss_set_weight(mock);
     }
 }
 
 /* ---- defaults ----------------------------------------------------------- */
 
-static void define_command(sl_sim_mock *mock, const char *name)
+void sl_sim_mock_define_command(sl_sim_mock *mock, const char *name)
 {
     if (mock->n_cmds < SL_MOCK_MAX_CMDS) {
         snprintf(mock->cmds[mock->n_cmds++].name, sizeof(mock->cmds[0].name),
@@ -312,9 +333,9 @@ sl_sim_io sl_sim_mock_init(sl_sim_mock *mock)
     define_value(mock, "sim/cockpit2/electrical/GPU_generator_volts", 0.0f);
     define_value(mock, "sim/cockpit2/electrical/GPU_can_be_called_for",
                  1.0f);
-    define_command(mock, "sim/flight_controls/install_chocks");
-    define_command(mock, "sim/flight_controls/remove_chocks");
-    define_command(mock, "sim/ground_ops/toggle_gpu_request");
+    sl_sim_mock_define_command(mock, "sim/flight_controls/install_chocks");
+    sl_sim_mock_define_command(mock, "sim/flight_controls/remove_chocks");
+    sl_sim_mock_define_command(mock, "sim/ground_ops/toggle_gpu_request");
 
     io.ctx = mock;
     io.sim_time = mock_sim_time;

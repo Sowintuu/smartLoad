@@ -53,6 +53,12 @@ cJSON *sl_config_options_json(const sl_config *cfg);
  */
 int sl_config_load(sl_config *cfg, const char *path);
 
+/*
+ * Reads a small text file (up to 256 KiB) into a NUL-terminated
+ * buffer the caller frees. NULL if missing, too large or unreadable.
+ */
+char *sl_read_file(const char *path);
+
 /* Writes cfg to path. Returns 0 on success. */
 int sl_config_save(const sl_config *cfg, const char *path);
 

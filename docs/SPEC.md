@@ -601,22 +601,34 @@ chocks / GPU are visible in the aircraft (`capabilities.chocks_visible`,
 
 ### 9.1 Adapter interface
 
+`plugin/src/adapter.h` (summary):
+
 ```c
-typedef struct sl_adapter {
+struct sl_adapter {
     const char *name;
-    int  (*detect)(const sl_aircraft_info *info);   /* score 0..100 */
-    int  (*init)(sl_aircraft *ac, sl_profile *prof);
-    void (*read_load)(sl_aircraft *ac, sl_load *current);
-    void (*write_load)(sl_aircraft *ac, const sl_load *target);
-    int  (*set_chocks)(sl_aircraft *ac, int on);     /* -1 = unsupported */
-    int  (*set_gpu)(sl_aircraft *ac, int on);        /* -1 = unsupported */
-    int  (*ext_pwr_switch_on)(sl_aircraft *ac);      /* -1 = unknown */
-    void (*shutdown)(sl_aircraft *ac);
-} sl_adapter;
+    int  (*init)(sl_adapter *ad, sl_layout *layout);      /* 0 = ok */
+    void (*read_phase)(sl_adapter *ad, sl_phase *phase);
+    void (*read_load)(sl_adapter *ad, const sl_layout *l,
+                      double *fuel_kg, double *payload_kg);
+    int  (*read_payload)(sl_adapter *ad, const sl_layout *l,
+                         sl_load *load);          /* optional: pax/cargo */
+    void (*write_load)(sl_adapter *ad, const sl_layout *l,
+                       const sl_load *load, double pax_kg, double bag_kg,
+                       int final);                /* final: show it now */
+    void (*update)(sl_adapter *ad, double dt);    /* optional, every tick */
+    int  (*set_chocks)(sl_adapter *ad, int on);   /* -1 = unsupported */
+    int  (*set_gpu)(sl_adapter *ad, int on);
+    int  (*chocks_state)(sl_adapter *ad);         /* -1 = unknown */
+    int  (*ext_pwr_switch)(sl_adapter *ad);       /* -1 = unknown */
+    int has_chocks, has_gpu;
+};
 ```
 
-The adapter with the highest `detect` score is used. The user can override
-the choice in the UI (Expert) and in the profile.
+Choice: the profile's `adapter` field, else the ToLiss adapter if the
+author is "Gliding Kiwi"/"GlidingKiwi"/"ToLiss" or the path contains
+"ToLiss", else the generic adapter. Dataref existence is not used:
+X-Plane keeps the datarefs of an aircraft flown earlier in the session
+(and smartLoad ignores such orphaned datarefs, `XPLMIsDataRefGood`).
 
 ### 9.2 ToLiss adapter
 
@@ -659,14 +671,31 @@ At a cold & dark start ToLiss keeps the last loading (A319: 97 pax,
 `m_fixed` 11504 kg; A346: 94 pax, cargo 4718 kg), i.e. the aircraft does not
 start empty.
 
-If a ToLiss interface is not writable from outside (or only by command), the
-adapter uses whatever mechanism works (dataref write, command, or "set value
-then apply"). For each function the adapter records whether it is supported,
-and the UI shows unsupported features as unavailable.
+Adapter behaviour (verified in the sim with A319 and A346):
 
-Granularity: to keep the ToLiss systems stable, the adapter writes at a
-reduced rate (e.g. pax every passenger, but at most 1 write/s; cargo and fuel
-in steps of e.g. 50 kg) — exact values to be tuned in testing.
+- **Loading:** the adapter writes `NoPax`, `PaxDistrib`, `FwdCargo`,
+  `AftCargo` and `WriteFOB` and runs `SetWeightAndCG`, at most every 2 s
+  during loading (profile `toliss.apply_interval_s`); when no operation
+  runs any more, the final load is applied at once. ToLiss distributes the
+  fuel over the tanks by its own schedule.
+- **Exact mass:** ToLiss counts 100 kg per passenger incl. luggage. The
+  holds get bags + freight + pax × (pax weight − 100), spread like the
+  hold load and never below 0, so the aircraft weighs what smartLoad's
+  loadsheet says (verified: `m_fixed` matches to 0.5 kg). The CG is
+  slightly off by the moved correction.
+- **Zones:** two cabin zones (forward, aft); `PaxDistrib` = aft share
+  (0 = all forward: CG 12 %, 1 = all aft: 46 % on the A319). Holds: hold 1
+  → `FwdCargo`, all others → `AftCargo`.
+- **DOW:** ToLiss keeps crew and catering in `m_fixed`; DOW =
+  `acf_m_empty` + (`m_fixed` − pax × 100 − cargo) at setup (A319: 40820 kg,
+  A346: 185500 kg, as in the manuals).
+- **Aircraft load:** with `empty_payload_on_load` the ToLiss is emptied
+  through its interface; otherwise its pax and cargo are taken over (pax
+  and cargo known separately). In flight nothing is written.
+- **Ground:** chocks = `AirbusFBW/Chocks`; GPU = `EnableExternalPower` (+ B);
+  EXT PWR switch = `ElecOHPArray[3]` (profile `toliss.ext_pwr_index`).
+  The departure rule works as on the real aircraft: EXT PWR off → GPU
+  removed → EXT PWR cannot be switched on again until a GPU is connected.
 
 ### 9.3 Generic adapter
 
@@ -805,6 +834,19 @@ Numbers in this example are placeholders, not checked aircraft data. The
 shipped A319 and A346 profiles are filled in from ToLiss documentation and
 sim values during implementation/testing.
 
+Implemented fields (M4): `schema_version` (1), `id`, `name`, `status`,
+`adapter`, `source` (free text, where the values come from), `match`,
+`weights` (incl. `variants`: `{name, min_sim_mtow_kg, mzfw_kg, mtow_kg,
+mlw_kg}`; the variant with the highest `min_sim_mtow_kg` not above the MTOW
+the sim reports wins, e.g. A346 regular/HGW), `cabin.zones` (`name` or `id`,
+`seats`), `holds` (`name` or `id`, `max_kg`), `fuel` (`rate_kg_min` replaces
+the option for this aircraft, `tanks`, `sequence`), `toliss`
+(`apply_interval_s`, `ext_pwr_index`). `doors`, `mac` and `ground` are
+accepted and ignored until M5. Profile pax/bag weights replace the option
+defaults. The shipped profiles are in `profiles/` (installed to
+`Resources/plugins/smartLoad/profiles/`). `match.acf_file` supports `.`,
+`*`, `^`, `$` and `\` escapes (case-insensitive, search).
+
 `fuel.sequence` is a list of steps; tanks in one step are filled together,
 proportional to capacity. `station` references an XP12 payload station
 (generic adapter).
@@ -868,7 +910,7 @@ named. Unit conversion is done only in the UI.
 | `welcome` | plugin version, protocol version, sim version |
 | `ack` / `error` | reply to a request: `ack {request}`, `error {code, message}`, both with the request `id` |
 | `options` | `{continue_when_paused, loading: {sequence, fuel_with_pax, pause_fuel_engines_running, boarding_delay_min, fuel_rate_kg_min, empty_payload_on_load, default_pax_weight_kg, default_bag_weight_kg, bags_per_pax}}`; sent after `welcome` and after every change |
-| `aircraft` | identity, adapter name, profile id/status, capabilities (chocks, gpu, per-zone pax, per-hold cargo, …), limits, tanks, zones, holds, doors |
+| `aircraft` | identity, adapter name, `profile` (`{id, name, status, file}` or null), limits incl. `mlw_kg`, capabilities (chocks, gpu, per-zone pax, per-hold cargo, …), limits, tanks, zones, holds, doors |
 | `state` | overall state, operations (state, progress, ETA, blocked reason), current vs. target load per zone/hold/tank, weights of current and target load, effective limits, chocks, gpu, time factor, phase inputs (on ground, GS, park brake, engines, beacon) |
 | `event` | `{level: info\|warning\|error, code, message, time}` e.g. `BOARDING_COMPLETE`, `FUEL_COMPLETE`, `LIMIT_MZFW`, `EXTERNAL_CHANGE`, `ARRIVED`, `CHOCKS_ON` |
 | `probe_result` | list of checked datarefs/commands with results |
@@ -1233,9 +1275,9 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | M1 | Generic adapter, loading engine (pax/cargo/fuel), state machine (incl. departure/arrival detection), time factor, Simple view. | done |
 | M2 | SimBrief import, Standard view, final loadsheet, limits. | done |
 | M3 | Ground services (chocks/GPU, auto-deboard), commands, published datarefs. | done |
-| M4 | ToLiss adapter + A319/A346 profiles (candidate datarefs), dataref probe, profile export. | |
-| M5 | Expert view, zones/doors/holds details, payload stations, external change detection. | |
-| T1 | **Test session with X-Plane** (Linux), fix datarefs and tuning. | |
+| M4 | ToLiss adapter + A319/A346 profiles, profiles in general, dataref probe, profile export. | adapter + profiles done (sim-verified), probe/export open |
+| M5 | Expert view, zones/doors/holds details (door count and rates per profile: the A346 boards 300 pax through one door in ~80 min today), payload stations, external change detection. | |
+| T1 | **Test session with X-Plane** (Linux), fix datarefs and tuning. | done 2026-10-25 (TESTPLAN results) |
 | M6 | Windows and macOS builds, CI, packaging, README/user guide, first public release (GPL). | |
 
 ---

@@ -52,6 +52,15 @@ def format_xplane_version(version):
     return f"{version // 1000}.{version // 100 % 10}.{version // 10 % 10}"
 
 
+def profile_text(aircraft):
+    """'profile ToLiss A319 (untested)' or 'no profile'."""
+    profile = aircraft.get("profile")
+    if not profile:
+        return "no profile"
+    return (f"profile {profile.get('name') or profile.get('id')} "
+            f"({profile.get('status', 'untested')})")
+
+
 def format_duration(seconds):
     """Rough remaining time: '45 s', '12 min', '1 h 05 min'."""
     if seconds is None or seconds < 0:

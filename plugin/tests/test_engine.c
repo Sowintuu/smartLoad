@@ -174,6 +174,15 @@ static void test_weights_and_limits(void)
     sheet.mtow_kg = 50000.0;
     sl_limits_effective(&layout, &sheet, &lim);
     CHECK(sl_limits_exceeded(&w, 80, &lim) & SL_LIMIT_MTOW);
+
+    /* MLW known (profile) but no trip fuel: landing weight unknown, no
+     * MLW warning. */
+    layout.mlw_kg = 40000.0;
+    sheet.trip_fuel_kg = 0.0;
+    sl_weights_compute(&target, &layout, 84.0, 15.0, &sheet, &w);
+    sl_limits_effective(&layout, &sheet, &lim);
+    CHECK(w.law == 0.0 && lim.mlw_kg == 40000.0);
+    CHECK(!(sl_limits_exceeded(&w, 80, &lim) & SL_LIMIT_MLW));
 }
 
 typedef struct run_log {

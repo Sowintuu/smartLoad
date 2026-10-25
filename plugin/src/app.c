@@ -10,6 +10,7 @@
 #include "ground.h"
 #include "log.h"
 #include "net.h"
+#include "profile.h"
 #include "turn.h"
 
 #include <math.h>
@@ -53,6 +54,9 @@ struct sl_app {
     int ext_pwr;  /* EXT PWR switch: -1 unknown */
     double setup_in;        /* > 0: setup pending (sl_app_aircraft_loaded) */
     double chocks_sync_in;  /* s until chocks are read back from the sim */
+    char profiles_dir[1024];  /* "" = none */
+    sl_profile profile;
+    int has_profile;
     /* "flight" and "plan" objects of the loadsheet, echoed in the state */
     cJSON *sheet_flight;
     cJSON *sheet_plan;
@@ -192,8 +196,15 @@ static cJSON *aircraft_payload(const sl_app *app)
                             app->adapter != NULL ? app->adapter->name
                                                  : "none");
     cJSON_AddBoolToObject(p, "supported", app->adapter_ok);
-    /* Profiles arrive in M4. */
-    cJSON_AddNullToObject(p, "profile");
+    if (app->has_profile) {
+        cJSON *prof = cJSON_AddObjectToObject(p, "profile");
+        cJSON_AddStringToObject(prof, "id", app->profile.id);
+        cJSON_AddStringToObject(prof, "name", app->profile.name);
+        cJSON_AddStringToObject(prof, "status", app->profile.status);
+        cJSON_AddStringToObject(prof, "file", app->profile.path);
+    } else {
+        cJSON_AddNullToObject(p, "profile");
+    }
     caps = cJSON_AddObjectToObject(p, "capabilities");
     cJSON_AddBoolToObject(caps, "chocks_visible",
                           app->adapter != NULL && app->adapter->has_chocks);
@@ -229,6 +240,7 @@ static cJSON *aircraft_payload(const sl_app *app)
     add_kg_or_null(limits, "oew_kg", l->oew_kg);
     add_kg_or_null(limits, "mzfw_kg", l->mzfw_kg);
     add_kg_or_null(limits, "mtow_kg", l->mtow_kg);
+    add_kg_or_null(limits, "mlw_kg", l->mlw_kg);
     add_kg(limits, "fuel_capacity_kg", sl_layout_fuel_capacity(l));
     if (sl_layout_seats(l) > 0) {
         cJSON_AddNumberToObject(limits, "seats", sl_layout_seats(l));
@@ -319,7 +331,7 @@ static cJSON *weights_json(const sl_weights *w, const sl_loadsheet *sheet)
     } else {
         cJSON_AddNullToObject(o, "tow_kg");
     }
-    if (sheet != NULL && sheet->trip_fuel_kg > 0.0) {
+    if (w->law > 0.0) {
         add_kg(o, "law_kg", w->law);
     } else {
         cJSON_AddNullToObject(o, "law_kg");
@@ -541,11 +553,47 @@ static void write_load(sl_app *app)
     if (!app->adapter_ok) {
         return;
     }
-    app->adapter->write_load(app->adapter, &app->layout, e->current.fuel_kg,
-                             sl_load_payload(&e->current, &app->layout,
-                                             e->pax_weight_kg,
-                                             e->bag_weight_kg));
+    app->adapter->write_load(app->adapter, &app->layout, &e->current,
+                             e->pax_weight_kg, e->bag_weight_kg,
+                             !sl_engine_busy(e));
     e->load_changed = 0;
+}
+
+/* Profile values win over the options for this aircraft. */
+static double default_pax_weight(const sl_app *app)
+{
+    return app->has_profile && app->profile.pax_weight_kg > 0.0
+               ? app->profile.pax_weight_kg
+               : app->cfg.default_pax_weight_kg;
+}
+
+static double default_bag_weight(const sl_app *app)
+{
+    return app->has_profile && app->profile.bag_weight_kg > 0.0
+               ? app->profile.bag_weight_kg
+               : app->cfg.default_bag_weight_kg;
+}
+
+static void turn_options(const sl_app *app, sl_turn_options *out)
+{
+    *out = app->cfg.turn;
+    if (app->has_profile && app->profile.fuel_rate_kg_min > 0.0) {
+        out->engine.fuel_rate_kg_min = app->profile.fuel_rate_kg_min;
+    }
+}
+
+static sl_adapter *choose_adapter(sl_app *app)
+{
+    const char *name = app->has_profile ? app->profile.adapter : "";
+
+    if (name[0] == '\0') {
+        name = sl_adapter_is_toliss(&app->aircraft) ? "toliss" : "generic";
+    }
+    if (strcmp(name, "toliss") == 0) {
+        return sl_adapter_toliss(&app->sim,
+                                 app->has_profile ? &app->profile : NULL);
+    }
+    return sl_adapter_generic(&app->sim);
 }
 
 /* Shows changed chocks / GPU in the aircraft. */
@@ -587,6 +635,7 @@ static void setup_aircraft(sl_app *app)
     double fuel[SL_MAX_TANKS] = {0};
     double payload = 0.0;
     sl_load current;
+    sl_turn_options topt;
     int parked;
     int i;
 
@@ -597,9 +646,22 @@ static void setup_aircraft(sl_app *app)
     SL_INFO("aircraft: '%s' (%s) by '%s', file %s", app->aircraft.description,
             app->aircraft.icao, app->aircraft.author, app->aircraft.acf_file);
 
-    app->adapter = sl_adapter_generic(&app->sim);
+    app->has_profile = sl_profile_find(&app->profile, &app->aircraft,
+                                       app->profiles_dir);
+    if (app->has_profile) {
+        SL_INFO("profile: '%s' (%s, %s)", app->profile.name,
+                app->profile.status, app->profile.path);
+    } else {
+        SL_INFO("profile: none, using sim values and defaults");
+    }
+    app->adapter = choose_adapter(app);
     app->adapter_ok = app->adapter->init(app->adapter, &app->layout) == 0;
-    sl_turn_init(&app->turn, &app->layout, &app->cfg.turn,
+    if (app->adapter_ok && app->has_profile) {
+        sl_profile_apply(&app->profile, &app->layout);
+    }
+    SL_INFO("adapter: %s", app->adapter->name);
+    turn_options(app, &topt);
+    sl_turn_init(&app->turn, &app->layout, &topt,
                  (unsigned long long)time(NULL), on_event, app);
     sl_turn_set_time_factor(&app->turn, 1);
     sl_ground_init(&app->ground, &app->cfg.ground,
@@ -623,14 +685,22 @@ static void setup_aircraft(sl_app *app)
             SL_INFO("removing %.0f kg payload, aircraft starts empty",
                     payload);
         }
-    } else if (payload > 0.0) {
-        /* Unknown mix of pax and cargo: count it as freight. */
-        current.cargo_kg[0] = payload;
+    } else if (app->adapter->read_payload == NULL
+               || !app->adapter->read_payload(app->adapter, &app->layout,
+                                              &current)) {
+        if (payload > 0.0) {
+            /* Unknown mix of pax and cargo: count it as freight. */
+            current.cargo_kg[0] = payload;
+        }
     }
-    app->turn.engine.pax_weight_kg = app->cfg.default_pax_weight_kg;
-    app->turn.engine.bag_weight_kg = app->cfg.default_bag_weight_kg;
+    app->turn.engine.pax_weight_kg = default_pax_weight(app);
+    app->turn.engine.bag_weight_kg = default_bag_weight(app);
     sl_turn_reset(&app->turn, &current, &app->phase);
-    write_load(app);
+    if (parked && app->cfg.empty_payload_on_load) {
+        /* Otherwise the aircraft keeps what it has (and in flight a ToLiss
+         * must not get its weights set again). */
+        write_load(app);
+    }
     sl_ground_reset(&app->ground, app->turn.state, &app->phase);
     write_ground(app);
     app->ext_pwr = app->adapter->ext_pwr_switch(app->adapter);
@@ -716,8 +786,8 @@ static int parse_loadsheet(const sl_app *app, const cJSON *p,
     double bag_count = -1.0;
 
     memset(s, 0, sizeof(*s));
-    s->pax_weight_kg = app->cfg.default_pax_weight_kg;
-    s->bag_weight_kg = app->cfg.default_bag_weight_kg;
+    s->pax_weight_kg = default_pax_weight(app);
+    s->bag_weight_kg = default_bag_weight(app);
     snprintf(s->source, sizeof(s->source), "manual");
 
     if (opt_number(p, "pax", 0, SL_MAX_PAX, &pax, err, err_size) != 0
@@ -937,6 +1007,7 @@ static void handle_set_options(sl_app *app, int client_id,
 {
     sl_config cfg = app->cfg;
     int bad = sl_config_apply(&cfg, payload);
+    sl_turn_options topt;
 
     if (bad != 0) {
         send_error(app, client_id, req_id, "bad_value",
@@ -949,7 +1020,8 @@ static void handle_set_options(sl_app *app, int client_id,
     cfg.state_push_hz = app->cfg.state_push_hz;
     cfg.log_level = app->cfg.log_level;
     app->cfg = cfg;
-    sl_turn_set_options(&app->turn, &cfg.turn);
+    turn_options(app, &topt);
+    sl_turn_set_options(&app->turn, &topt);
     app->ground.opt = cfg.ground;
     if (app->cfg_path[0] != '\0') {
         sl_config_save(&app->cfg, app->cfg_path);
@@ -1163,7 +1235,16 @@ sl_app *sl_app_create(const sl_config *cfg, const sl_sim_io *sim,
     app->cfg = *cfg;
     app->sim = *sim;
     if (cfg_path != NULL) {
+        const char *slash = strrchr(cfg_path, '/');
         snprintf(app->cfg_path, sizeof(app->cfg_path), "%s", cfg_path);
+        if (slash == NULL) {
+            slash = strrchr(cfg_path, '\\');
+        }
+        if (slash != NULL) {
+            /* Shipped profiles live next to smartLoad.json. */
+            snprintf(app->profiles_dir, sizeof(app->profiles_dir),
+                     "%.*s/profiles", (int)(slash - cfg_path), cfg_path);
+        }
     }
     setup_aircraft(app);
     try_start_server(app);
@@ -1234,6 +1315,9 @@ static void update_sim(sl_app *app, double dt)
     update_ground(app, dt, paused);
     if (app->turn.engine.load_changed) {
         write_load(app);
+    }
+    if (app->adapter->update != NULL) {
+        app->adapter->update(app->adapter, dt);
     }
 }
 

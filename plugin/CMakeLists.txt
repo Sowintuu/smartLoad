@@ -45,6 +45,7 @@ target_include_directories(cjson PUBLIC third_party/cjson)
 
 add_library(smartload_core STATIC
     src/adapter_generic.c
+    src/adapter_toliss.c
     src/app.c
     src/config.c
     src/engine.c
@@ -52,6 +53,7 @@ add_library(smartload_core STATIC
     src/load.c
     src/log.c
     src/net.c
+    src/profile.c
     src/rng.c
     src/sim_io_mock.c
     src/turn.c
@@ -142,10 +144,13 @@ if(SMARTLOAD_BUILD_TESTS)
         tests/test_config.c
         tests/test_engine.c
         tests/test_ground.c
+        tests/test_profile.c
         tests/test_protocol.c
         tests/test_turn.c
     )
     target_compile_options(smartload_tests PRIVATE ${SL_WARNINGS})
+    target_compile_definitions(smartload_tests PRIVATE
+        SL_PROFILES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../profiles")
     target_link_libraries(smartload_tests PRIVATE smartload_core)
     add_test(NAME smartload_tests COMMAND smartload_tests)
 endif()

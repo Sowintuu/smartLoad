@@ -16,8 +16,8 @@ protocol, milestones and open points).
   generic adapter verified with the Laminar A330 (loading, X-Plane 12
   native chocks/GPU, arrival/departure rules); ToLiss A319/A346 interface
   verified (SPEC 9.2, dumps in `docs/toliss/`).
-- Next: M4 (ToLiss adapter + A319/A346 profiles, dataref probe, profile
-  export), M5, M6 (Windows/macOS, CI, release). Not yet tested in the sim:
+- M4: ToLiss adapter and profiles done and verified in the sim; dataref
+  probe and profile export still open. Then M5, M6 (Windows/macOS, CI, release). Not yet tested in the sim:
   UI window against X-Plane (part 2), SimBrief, pause, engine start.
 
 ## Working with the simulator
@@ -46,7 +46,8 @@ protocol, milestones and open points).
 Core modules (plugin/src): `app` (server, protocol dispatch, aircraft
 setup), `turn` (state machine), `engine` (loading simulation), `ground`
 (chocks/GPU/auto-deboard), `load` (layout, load, loadsheet, weights,
-limits), `adapter_generic`, `config` (`smartLoad.json`), `net`, `log`,
+limits), `adapter_generic`, `adapter_toliss`, `profile` (aircraft
+profiles, `profiles/*.json`), `config` (`smartLoad.json`), `net`, `log`,
 `rng`, `sim_io` (+ `_mock`, `_xplm`).
 
 ## Commands

@@ -4,13 +4,15 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Aircraft adapters read and write the load of a specific aircraft family
- * (docs/SPEC.md, section 9). M1 has the generic adapter only.
+ * (docs/SPEC.md, section 9): the generic adapter (standard X-Plane
+ * datarefs) and the ToLiss adapter.
  */
 #ifndef SL_ADAPTER_H
 #define SL_ADAPTER_H
 
 #include "load.h"
 #include "phase.h"
+#include "profile.h"
 #include "sim_io.h"
 
 typedef struct sl_adapter sl_adapter;
@@ -23,8 +25,17 @@ struct sl_adapter {
     /* Fuel per layout tank and total payload (pax, bags, freight). */
     void (*read_load)(sl_adapter *ad, const sl_layout *layout,
                       double *fuel_kg, double *payload_kg);
+    /* Optional (may be NULL): pax per zone and cargo per hold as the
+     * aircraft knows them. Returns 1 if load was filled. */
+    int (*read_payload)(sl_adapter *ad, const sl_layout *layout,
+                        sl_load *load);
+    /* Writes the load. final = no operation running any more: the
+     * aircraft must show this load now (adapters may delay others). */
     void (*write_load)(sl_adapter *ad, const sl_layout *layout,
-                       const double *fuel_kg, double payload_kg);
+                       const sl_load *load, double pax_weight_kg,
+                       double bag_weight_kg, int final);
+    /* Optional: called every tick with real seconds. */
+    void (*update)(sl_adapter *ad, double dt);
     /* Shows chocks / GPU in the aircraft. 0 = done, -1 = not supported. */
     int (*set_chocks)(sl_adapter *ad, int on);
     int (*set_gpu)(sl_adapter *ad, int on);
@@ -45,5 +56,18 @@ struct sl_adapter {
  * adapter is static; sim must stay valid while it is used.
  */
 sl_adapter *sl_adapter_generic(const sl_sim_io *sim);
+
+/*
+ * ToLiss adapter (docs/SPEC.md, 9.2). profile may be NULL (defaults);
+ * it is copied. Static like the generic adapter.
+ */
+sl_adapter *sl_adapter_toliss(const sl_sim_io *sim, const sl_profile *profile);
+
+/*
+ * 1 if the aircraft is a ToLiss: author "Gliding Kiwi" / "ToLiss" or a
+ * "ToLiss" folder. Dataref existence is no proof: X-Plane keeps the
+ * datarefs of an aircraft flown earlier in the session.
+ */
+int sl_adapter_is_toliss(const sl_aircraft_info *info);
 
 #endif /* SL_ADAPTER_H */

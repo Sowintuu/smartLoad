@@ -59826,3 +59826,12 @@ d| 4.x | ❌→✅ Generic GPU: the A330 resets `sim/cockpit/electrical/gpu_on` 
 | 2.1, 2.2 | ✅ (UI rendered offscreen) "Connected to smartLoad 0.1.0 (X-Plane 12.4.3)" – the version was shown as "12431" before, fixed; aircraft line "Airbus long range widebody twin (A333) · generic adapter". |
 | 2.4 | ✅ new flight with the Laminar 737-800: UI shows "Aircraft: Boeing 737-800 (B738)", turnaround reset to `IDLE` with chocks and GPU. |
 | 3.7 | ✅ X-Plane paused: loading stops, `sim_paused` true; continues after unpausing. |
+
+### Session 2 – 2026-10-25, M4 ToLiss adapter
+
+| # | Result |
+|---|---|
+| A319 | ✅ profile + ToLiss adapter chosen; DOW 40820 kg (= manual); 97 pax emptied at load; 10× loading: `NoPax`/cargo/FOB rise every 2 s; final `m_fixed` 16144.6 kg = expected; deboard → 0; EXT PWR index 3 verified; EXT PWR off → GPU removed (`EnableExternalPower` 0). `PaxDistrib` = aft share (0 → CG 12 %, 1 → 46 %). |
+| A346 | ✅ HGW variant from sim MTOW 381018 kg; DOW 185500 kg (= manual OWE); fuel 1500 kg/min from profile; instant: `m_fixed` 64558.5 kg = expected, CG 25.4 %. |
+| – | ❌→✅ MLW warning without trip fuel (landing weight was taken as TOW); now unknown → no MLW check. |
+| – | Note: restarting X-Plane while the old process still holds port 8086 leaves the Web API off; wait for the process to end. |

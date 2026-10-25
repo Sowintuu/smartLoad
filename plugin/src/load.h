@@ -43,6 +43,7 @@ typedef struct sl_layout {
     double oew_kg;   /* operating empty weight, 0 = unknown */
     double mtow_kg;  /* 0 = unknown */
     double mzfw_kg;  /* 0 = unknown */
+    double mlw_kg;   /* 0 = unknown */
 } sl_layout;
 
 typedef struct sl_load {
@@ -72,7 +73,8 @@ typedef struct sl_loadsheet {
     char destination[8];
 } sl_loadsheet;
 
-/* Weights of a load. ramp = zfw + fuel, tow = ramp - taxi, law = tow - trip */
+/* Weights of a load. ramp = zfw + fuel, tow = ramp - taxi, law = tow - trip
+ * (law 0 = unknown, no trip fuel) */
 typedef struct sl_weights {
     double oew;
     double payload;

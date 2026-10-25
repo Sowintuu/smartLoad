@@ -238,7 +238,7 @@ cJSON *sl_config_options_json(const sl_config *cfg)
 
 /* ---- files -------------------------------------------------------------- */
 
-static char *read_file(const char *path)
+char *sl_read_file(const char *path)
 {
     FILE *f = fopen(path, "rb");
     char *buf;
@@ -274,7 +274,7 @@ int sl_config_load(sl_config *cfg, const char *path)
     }
     fclose(probe);
 
-    text = read_file(path);
+    text = sl_read_file(path);
     if (text == NULL) {
         SL_ERROR("config: cannot read %s, using defaults", path);
         return -1;

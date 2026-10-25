@@ -307,7 +307,8 @@ class MainWindow(QMainWindow):
         icao = payload.get("icao") or "?"
         adapter = payload.get("adapter", "none")
         self.aircraft_label.setText(f"<b>{name}</b> ({icao}) · "
-                                    f"{adapter} adapter")
+                                    f"{adapter} adapter · "
+                                    f"{display.profile_text(payload)}")
         units = self.settings.units
         tanks = ", ".join(
             f"{t.get('name')} "
@@ -316,6 +317,8 @@ class MainWindow(QMainWindow):
         self.aircraft_label.setToolTip(
             f"Author: {payload.get('author') or '-'}\n"
             f"File: {payload.get('acf_file') or '-'}\n"
+            f"Profile file: "
+            f"{(payload.get('profile') or {}).get('file') or '-'}\n"
             f"Tanks: {tanks or '-'}")
         self.add_log(f"Aircraft: {name} ({icao})")
         if not payload.get("supported", True):
