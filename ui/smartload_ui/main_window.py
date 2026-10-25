@@ -245,9 +245,11 @@ class MainWindow(QMainWindow):
         conn = self.connection
         if state is ConnectionState.CONNECTED:
             welcome = conn.welcome or {}
+            xplane = display.format_xplane_version(
+                welcome.get("xplane_version"))
             text = (f"Connected to smartLoad "
                     f"{welcome.get('plugin_version', '?')} "
-                    f"(X-Plane {welcome.get('xplane_version', '?')})")
+                    f"(X-Plane {xplane})")
             self.add_log(text)
         elif state is ConnectionState.HANDSHAKE:
             text = f"Connected to {conn.address}, waiting for plugin..."

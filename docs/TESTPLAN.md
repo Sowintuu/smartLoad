@@ -59823,3 +59823,6 @@ d| 4.x | ❌→✅ Generic GPU: the A330 resets `sim/cockpit/electrical/gpu_on` 
 | 4.5, 4.6 | ✅ chocks placed in X-Plane taken over, `ARRIVED` 10 s after stopping, GPU requested, auto-deboarding → `IDLE`, payload 0 (time factor was instant). |
 | 4.8 | ✅ `smartLoad/chocks_toggle` places the chocks. |
 | 6 | ✅ A319 and A346 loaded at EDDH (smartLoad automatic ground services off). Datarefs/commands dumped to `docs/toliss/`; results in SPEC 9.2. On the A346, writing `NoPax`/`FwdCargo`/`AftCargo`/`WriteFOB` + `SetWeightAndCG` works (O-1). |
+| 2.1, 2.2 | ✅ (UI rendered offscreen) "Connected to smartLoad 0.1.0 (X-Plane 12.4.3)" – the version was shown as "12431" before, fixed; aircraft line "Airbus long range widebody twin (A333) · generic adapter". |
+| 2.4 | ✅ new flight with the Laminar 737-800: UI shows "Aircraft: Boeing 737-800 (B738)", turnaround reset to `IDLE` with chocks and GPU. |
+| 3.7 | ✅ X-Plane paused: loading stops, `sim_paused` true; continues after unpausing. |

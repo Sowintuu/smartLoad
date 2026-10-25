@@ -47,3 +47,9 @@ def test_op_percent():
     assert display.op_percent({"status": "idle"}, 0, 0) == 0
     assert display.op_percent({"status": "idle"}, 50, 100) == 50
     assert display.op_percent(None, 100, 100) == 100
+
+
+def test_format_xplane_version():
+    assert display.format_xplane_version(12431) == "12.4.3"
+    assert display.format_xplane_version(12000) == "12.0.0"
+    assert display.format_xplane_version(None) == "?"

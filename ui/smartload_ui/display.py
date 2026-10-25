@@ -44,6 +44,14 @@ def format_mass(kg, units):
     return f"{kg_to_unit(kg, units):,.0f} {units}"
 
 
+def format_xplane_version(version):
+    """12431 -> "12.4.3" (XPLMGetVersions: major * 1000 + minor * 100 +
+    patch * 10 + beta/revision digit)."""
+    if not isinstance(version, int) or version < 1000:
+        return str(version) if version is not None else "?"
+    return f"{version // 1000}.{version // 100 % 10}.{version // 10 % 10}"
+
+
 def format_duration(seconds):
     """Rough remaining time: '45 s', '12 min', '1 h 05 min'."""
     if seconds is None or seconds < 0:
