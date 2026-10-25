@@ -34,6 +34,7 @@ typedef enum sl_op_status {
 typedef struct sl_engine_options {
     int parallel;               /* start everything at once */
     int fuel_with_pax;          /* boarding may start before fuel is done */
+    int unload_parallel;        /* holds unloaded while pax deboard */
     double boarding_delay_s;    /* latest boarding start after "start" */
     int doors;                  /* passenger doors in use */
     double board_rate_min;      /* pax/min per door */

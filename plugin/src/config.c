@@ -94,6 +94,7 @@ static int apply_loading(sl_config *cfg, const cJSON *obj)
         }
     }
     bad += get_bool(obj, "fuel_with_pax", &eng->fuel_with_pax);
+    bad += get_bool(obj, "unload_parallel", &eng->unload_parallel);
     bad += get_bool(obj, "pause_fuel_engines_running",
                     &eng->block_fuel_engines);
     bad += get_bool(obj, "fuel_overfill", &eng->fuel_overfill);
@@ -205,6 +206,7 @@ cJSON *sl_config_options_json(const sl_config *cfg)
     cJSON_AddStringToObject(loading, "sequence",
                             eng->parallel ? "parallel" : "realistic");
     cJSON_AddBoolToObject(loading, "fuel_with_pax", eng->fuel_with_pax);
+    cJSON_AddBoolToObject(loading, "unload_parallel", eng->unload_parallel);
     cJSON_AddBoolToObject(loading, "pause_fuel_engines_running",
                           eng->block_fuel_engines);
     cJSON_AddBoolToObject(loading, "fuel_overfill", eng->fuel_overfill);

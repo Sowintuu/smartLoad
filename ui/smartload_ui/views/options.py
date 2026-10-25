@@ -31,6 +31,10 @@ class OptionsView(QWidget):
         for label, value in SEQUENCES:
             self.sequence.addItem(label, value)
         self.fuel_with_pax = QCheckBox("Fuelling with passengers on board")
+        self.unload_parallel = QCheckBox(
+            "Unload the holds while passengers deboard")
+        self.unload_parallel.setToolTip(
+            "Off: the holds are unloaded after the last passenger has left")
         self.boarding_delay = QSpinBox()
         self.boarding_delay.setRange(0, 120)
         self.boarding_delay.setSuffix(" min")
@@ -69,6 +73,7 @@ class OptionsView(QWidget):
 
         form.addRow("Sequence", self.sequence)
         form.addRow(self.fuel_with_pax)
+        form.addRow(self.unload_parallel)
         form.addRow("Latest boarding start", self.boarding_delay)
         self.boarding_delay.setToolTip(
             "Boarding starts when fuelling is done, but at the latest this "
@@ -90,6 +95,8 @@ class OptionsView(QWidget):
              lambda: self.sequence.currentData()),
             (self.fuel_with_pax, self.fuel_with_pax.toggled, "fuel_with_pax",
              self.fuel_with_pax.isChecked),
+            (self.unload_parallel, self.unload_parallel.toggled,
+             "unload_parallel", self.unload_parallel.isChecked),
             (self.boarding_delay, self.boarding_delay.valueChanged,
              "boarding_delay_min", self.boarding_delay.value),
             (self.fuel_rate, self.fuel_rate.valueChanged, "fuel_rate_kg_min",
@@ -219,6 +226,7 @@ class OptionsView(QWidget):
         if index >= 0:
             self.sequence.setCurrentIndex(index)
         for widget, key in ((self.fuel_with_pax, "fuel_with_pax"),
+                            (self.unload_parallel, "unload_parallel"),
                             (self.pause_fuel, "pause_fuel_engines_running"),
                             (self.overfill, "fuel_overfill"),
                             (self.block_limits, "block_above_limits"),

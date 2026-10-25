@@ -644,6 +644,22 @@ static void test_unloading(void)
     CHECK(sl_load_cargo(&e.current, &e.layout) == 0.0);
     CHECK(fabs(sl_load_fuel(&e.current, &e.layout) - 9000.0) < 0.01);
 
+    /* Sequential: no bag leaves before the last passenger. */
+    opt.unload_parallel = 0;
+    init_engine(&e, &opt, 10);
+    sl_engine_set_current(&e, &full);
+    sl_engine_set_target(&e, &empty, 84.0, 15.0);
+    sl_engine_start(&e, SL_OP_BIT(SL_OP_PAX) | SL_OP_BIT(SL_OP_CARGO));
+    for (i = 0; i < 20000 && sl_engine_busy(&e); i++) {
+        sl_engine_step(&e, 0.1, &none);
+        if (sl_load_pax(&e.current, &e.layout) > 0) {
+            CHECK(sl_load_bags(&e.current, &e.layout) == 120);
+        }
+    }
+    CHECK(sl_load_bags(&e.current, &e.layout) == 0);
+    opt.unload_parallel = 1;
+    init_engine(&e, &opt, 9);
+
     /* Defuel: center tank first. */
     sheet.block_fuel_kg = 12000.0;
     sl_load_distribute(&sheet, &e.layout, &full);

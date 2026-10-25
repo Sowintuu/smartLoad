@@ -27,6 +27,7 @@ void sl_engine_default_options(sl_engine_options *opt)
 {
     opt->parallel = 0;
     opt->fuel_with_pax = 1;
+    opt->unload_parallel = 1;
     opt->boarding_delay_s = 600.0;
     opt->doors = 1;
     opt->board_rate_min = 12.0;
@@ -373,6 +374,14 @@ static int fuel_loading(const sl_engine *e)
 
 static int may_start(const sl_engine *e, sl_op_kind kind)
 {
+    const sl_op *pax = &e->ops[SL_OP_PAX];
+
+    if (kind == SL_OP_CARGO && e->ops[kind].direction < 0
+        && !e->opt.unload_parallel && pax->direction < 0
+        && (pax->status == SL_OP_WAITING || pax->status == SL_OP_SETUP
+            || pax->status == SL_OP_RUNNING)) {
+        return 0; /* holds after the passengers */
+    }
     if (kind != SL_OP_PAX || e->ops[kind].direction < 0 || e->opt.parallel
         || !fuel_loading(e)) {
         return 1;

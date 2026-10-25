@@ -398,6 +398,10 @@ Expert options:
   - bulk/belt loader: ~ 15–25 pieces/min (≈ 250–400 kg/min),
   - ULD: one ULD every 2–4 min (≈ 500 kg/min average).
 - Unloading uses the same rates (slightly faster by default).
+- Unloading runs in parallel with deboarding by default (bags first, then
+  freight); option `unload_parallel` off (UI: "Unload the holds while
+  passengers deboard"): the holds wait for the last passenger (decision
+  2026-10-25).
 
 ### 7.4 Fuel
 
@@ -966,7 +970,7 @@ named. Unit conversion is done only in the UI.
 |---|---|
 | `welcome` | plugin version, protocol version, sim version |
 | `ack` / `error` | reply to a request: `ack {request}`, `error {code, message}`, both with the request `id` |
-| `options` | `{continue_when_paused, loading: {sequence, fuel_with_pax, pause_fuel_engines_running, boarding_delay_min, fuel_rate_kg_min, empty_payload_on_load, default_pax_weight_kg, default_bag_weight_kg, bags_per_pax}}`; sent after `welcome` and after every change |
+| `options` | `{continue_when_paused, loading: {sequence, fuel_with_pax, unload_parallel, pause_fuel_engines_running, boarding_delay_min, fuel_rate_kg_min, empty_payload_on_load, default_pax_weight_kg, default_bag_weight_kg, bags_per_pax}}`; sent after `welcome` and after every change |
 | `aircraft` | identity, adapter name, `profile` (`{id, name, status, file}` or null), limits incl. `mlw_kg`, capabilities (chocks, gpu, per-zone pax, per-hold cargo, …), limits, tanks, zones, holds, doors |
 | `state` | overall state, operations (state, progress, ETA, blocked reason), current vs. target load per zone/hold/tank, weights of current and target load, effective limits, chocks, gpu, time factor, phase inputs (on ground, GS, park brake, engines, beacon) |
 | `event` | `{level: info\|warning\|error, code, message, time}` e.g. `BOARDING_COMPLETE`, `FUEL_COMPLETE`, `LIMIT_MZFW`, `EXTERNAL_CHANGE`, `ARRIVED`, `CHOCKS_ON` |
@@ -1229,6 +1233,7 @@ lb as selected in the UI.
   "loading": {
     "sequence": "realistic",
     "fuel_with_pax": true,
+    "unload_parallel": true,
     "pause_fuel_engines_running": true,
     "fuel_overfill": true,
     "block_above_limits": false,
