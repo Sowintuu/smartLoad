@@ -226,6 +226,13 @@ static void mock_set_vi(void *ctx, sl_dataref ref, const int *values,
     for (i = 0; i < n; i++) {
         r->values[offset + i] = (float)values[i];
     }
+    /* X-Plane doors move at once. */
+    if (strcmp(r->name, "sim/cockpit2/switches/door_open") == 0) {
+        for (i = 0; i < n; i++) {
+            sl_sim_mock_set(ctx, "sim/flightmodel2/misc/door_open_ratio",
+                            offset + i, values[i] != 0 ? 1.0f : 0.0f);
+        }
+    }
     /* ToLiss doors move at once: mode 2 open, 0 closed (1 auto: as is). */
     if (strcmp(r->name, "AirbusFBW/PaxDoorModeArray") == 0
         || strcmp(r->name, "AirbusFBW/CargoDoorModeArray") == 0) {

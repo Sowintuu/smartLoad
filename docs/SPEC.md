@@ -1130,15 +1130,22 @@ losing data.
 The **Loadsheet** button (and View → Loadsheet, Ctrl+L) is available on
 every level once a loadsheet exists.
 
-**Expert** (adds)
-- Per-zone passenger numbers and distribution mode.
-- Per-hold cargo, bulk/ULD, rates.
-- Door selection and per-door rates.
-- Fuel rate, density, truck/hydrant, litres.
-- Manual start of single operations.
-- No-shows, random seed.
-- Adapter override, dataref probe, profile export.
-- Raw phase inputs (park brake, GS, engines, beacon) for debugging.
+**Expert** (adds, M5)
+- **Cabin:** distribution mode (Even, Front first, Rear first, Random,
+  Manual) and per zone current/target pax; in Manual the pax per zone are
+  entered and the total follows them.
+- **Freight per hold:** "Set the freight per hold" with one field per hold
+  (the cargo total follows); bags are always spread by smartLoad.
+- **Doors:** a check box per pax door (default: the profile's default
+  doors), the state of every door (open, opening, closing, closed,
+  unknown); title says when the aircraft's doors are not controlled.
+- The Standard weights box shows the CG (% MAC) when the aircraft provides
+  it.
+
+Later (moved out of M5, decision 2026-10-25): per-hold bulk/ULD and rates,
+per-door rates in the UI, fuel density/litres/truck vs hydrant, manual
+start of single operations, no-shows, random seed, adapter override, raw
+phase inputs. (Probe and profile export are in the Options, M4.)
 
 ### 12.3 SimBrief
 
@@ -1340,7 +1347,8 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | M2 | SimBrief import, Standard view, final loadsheet, limits. | done |
 | M3 | Ground services (chocks/GPU, auto-deboard), commands, published datarefs. | done |
 | M4 | ToLiss adapter + A319/A346 profiles, profiles in general, dataref probe, profile export. | done (sim-verified 2026-10-25) |
-| M5 | Expert view, zones/doors/holds details (door count and rates per profile: the A346 boards 300 pax through one door in ~80 min today), payload stations, external change detection. | |
+| M5 | Expert view (zones, holds, doors), doors control, distribution modes, payload stations, CG, external change detection. | in progress |
+| M5b | Expert extras: bulk/ULD rates, per-door rates in the UI, fuel density/litres, single operations, no-shows, seed, adapter override, raw phase inputs. | |
 | T1 | **Test session with X-Plane** (Linux), fix datarefs and tuning. | done 2026-10-25 (TESTPLAN results) |
 | M6 | Windows and macOS builds, CI, packaging, README/user guide, first public release (GPL). | |
 

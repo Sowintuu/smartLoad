@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
 )
 
 from smartload_ui import display
+from smartload_ui.views.expert import cg_text
 
 # (row title, weights key, limit key, plan key)
 WEIGHT_ROWS = (
@@ -43,6 +44,9 @@ class DetailsView(QWidget):
                 grid.addWidget(cell, row, col)
                 cells.append(cell)
             self.weight_cells[key] = cells
+        self.cg_label = QLabel()
+        grid.addWidget(self.cg_label, len(WEIGHT_ROWS) + 1, 0, 1,
+                       len(COLUMNS))
         grid.setColumnStretch(0, 1)
         layout.addWidget(box)
 
@@ -104,6 +108,8 @@ class DetailsView(QWidget):
         limits = state.get("limits") or {}
 
         self.weights_box.setTitle(f"Weights ({units})")
+        self.cg_label.setText(cg_text(state))
+        self.cg_label.setVisible(bool(self.cg_label.text()))
 
         def fmt(value):
             return f"{display.kg_to_unit(value, units):,.0f}" if value else "-"

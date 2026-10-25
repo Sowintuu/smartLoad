@@ -16,6 +16,7 @@ from smartload_ui.connection import ConnectionState, PluginConnection
 from smartload_ui.dialogs import LoadsheetDialog
 from smartload_ui.loadsheet_text import build_loadsheet
 from smartload_ui.views.details import DetailsView
+from smartload_ui.views.expert import ExpertView
 from smartload_ui.views.load import LoadView
 from smartload_ui.views.options import OptionsView
 
@@ -32,7 +33,8 @@ STATUS_COLORS = {
 
 LOG_COLORS = {"warning": "#d35400", "error": "#c0392b"}
 
-DETAIL_LEVELS = (("simple", "&Simple"), ("standard", "S&tandard"))
+DETAIL_LEVELS = (("simple", "&Simple"), ("standard", "S&tandard"),
+                 ("expert", "&Expert"))
 
 
 class ConnectionDialog(QDialog):
@@ -153,6 +155,10 @@ class MainWindow(QMainWindow):
         content_layout.addWidget(self.view)
         self.details = DetailsView(self.settings)
         content_layout.addWidget(self.details)
+        self.expert = ExpertView(self.settings)
+        self.expert.edited.connect(self.view.expert_edited)
+        self.view.expert = self.expert
+        content_layout.addWidget(self.expert)
         self.options_view = OptionsView(self.connection, self.settings)
         self.options_view.log_message.connect(self.add_log)
         self.options_view.ui_options_changed.connect(
@@ -201,6 +207,7 @@ class MainWindow(QMainWindow):
 
     def _set_units(self, units):
         self.view.set_units(units)
+        self.expert.set_units(units)
         self.details.update_state(self.state)
         settings_mod.save(self.settings)
 
@@ -218,6 +225,8 @@ class MainWindow(QMainWindow):
         standard = self.settings.detail_level != "simple"
         self.view.set_detail_level(self.settings.detail_level)
         self.details.setVisible(standard)
+        self.expert.active = self.settings.detail_level == "expert"
+        self.expert.setVisible(self.expert.active)
         self.options_view.setVisible(standard)
 
     def loadsheet_text(self):
@@ -277,6 +286,7 @@ class MainWindow(QMainWindow):
             self.state = payload
             self.view.update_state(payload)
             self.details.update_state(payload)
+            self.expert.update_state(payload)
         elif msg_type == "options":
             self.view.set_options(payload)
             self.options_view.update_options(payload)
@@ -303,6 +313,7 @@ class MainWindow(QMainWindow):
         self.aircraft = payload
         self.view.set_aircraft(payload)
         self.details.set_aircraft(payload)
+        self.expert.set_aircraft(payload)
         name = payload.get("description") or "Unknown aircraft"
         icao = payload.get("icao") or "?"
         adapter = payload.get("adapter", "none")

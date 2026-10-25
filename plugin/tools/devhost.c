@@ -63,6 +63,7 @@ static void print_help(void)
           "  arrive        on ground, stopped, brake set, engines and\n"
           "                beacon off\n"
           "  depart        engines running, beacon on, brake released\n"
+          "  reload        set up the aircraft again (e.g. new profile)\n"
           "  status        show the simulated values\n",
           stderr);
 }
@@ -178,6 +179,8 @@ static void run_command(sl_sim_mock *mock, sl_app *app, char *line)
                         0);
         sl_sim_mock_set(mock, "sim/cockpit2/switches/beacon_on", 0, 1);
         set_engines(mock, 1);
+    } else if (strcmp(cmd, "reload") == 0) {
+        sl_app_aircraft_changed(app);
     } else if (strcmp(cmd, "status") == 0) {
         /* printed below */
     } else {

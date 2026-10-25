@@ -78,6 +78,8 @@ class LoadView(QWidget):
         # flight/plan/limits of the current loadsheet (SimBrief)
         self.sheet_info = {}
         self._form_dirty = False
+        # Expert fields (views.expert.ExpertView), set by the main window
+        self.expert = None
         self.fetcher = simbrief.SimbriefFetcher(parent=self)
         self.fetcher.fetched.connect(self._on_fetched)
         self.fetcher.failed.connect(self._on_fetch_failed)
@@ -281,6 +283,8 @@ class LoadView(QWidget):
         for key in ("limits", "flight", "plan"):
             if self.sheet_info.get(key):
                 payload[key] = self.sheet_info[key]
+        if self.expert is not None:
+            self.expert.extend_payload(payload)
         return payload
 
     def update_state(self, state):
@@ -381,6 +385,8 @@ class LoadView(QWidget):
         self.sheet_info = {key: sheet.get(key) for key in
                            ("source", "limits", "flight", "plan")
                            if sheet.get(key)}
+        if self.expert is not None:
+            self.expert.set_from_sheet(sheet)
         self._show_flight()
 
     def _fill_form(self, sheet):
@@ -537,6 +543,10 @@ class LoadView(QWidget):
 
     def _on_form_edited(self):
         self._form_dirty = True
+
+    def expert_edited(self):
+        """An Expert field changed: like an edit of the form."""
+        self._on_form_edited()
 
     def _reply_ok(self, message, what):
         if message.get("type") == "error":
