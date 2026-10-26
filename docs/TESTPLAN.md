@@ -59856,3 +59856,12 @@ d| 4.x | ❌→✅ Generic GPU: the A330 resets `sim/cockpit/electrical/gpu_on` 
 | generic doors | ✅ Laminar A330 with a temporary test profile: `sim/cockpit2/switches/door_open[i]` / `door_open_ratio[i]` open/close as configured (which physical door each index is was not checked; index 11 is open at a gate start). |
 | stations | ✅ A330, test profile: zones → stations 0-2 (front first 90/100/10 pax = 7560/8400/840 kg), holds → 3/4 (5500 kg each); `m_fixed` = sum, no false external-change alarm. |
 | smoke | ✅ after the review fixes (2026-10-26): A319 10× load with seed, Finish now, instant deboard; `m_fixed` 15644.6 kg as expected; no errors. Fuel 6972 kg for 7000 ordered: the ToLiss APU burned ~28 kg during the ~15 sim min of loading (fuel follows the sim when no fuelling runs). |
+
+### Session 5 – 2026-10-26, with the user (UI, SimBrief, visual)
+
+| # | Result |
+|---|---|
+| CI | ✅ all three jobs (Linux, Windows MSVC, macOS) green on the first run, ~2 min. |
+| 2 | ✅ control window against the sim: connection, aircraft line with profile, Simple/Standard/Expert content as expected. Feedback: layout not intuitive → O-9. |
+| 3.10 | ✅ SimBrief fetch (DLH2061 EDDH-EDDM, A319): form filled, bag split 84 + 16 kg; Plan column only after Start (→ O-9). |
+| 4 | ✅ ToLiss A319 (a319_StdDef.acf, profile matched): weights/limits (SimBrief MTOW 65,119 wins), L1 and cargo doors open visibly, ISCS change during boarding → paused (+1428 kg), resume loads to plan. |
