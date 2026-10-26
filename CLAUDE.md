@@ -22,8 +22,8 @@ protocol, milestones and open points).
   in the sim (A319, A346, A330). M6: CI workflow (Linux, Windows MSVC,
   macOS) and Windows port written but not yet run on GitHub; packaging
   and release open. User guide: `docs/USER_GUIDE.md`.
-- Open (user decision, later): UI layout rework – options window + tabs
-  (SPEC open point O-9). Not yet tested in the sim:
+- UI: tabs (Load, Weights, Cabin & doors) + Options window (O-9 done).
+  Open for v1.1: always on top under Wayland (O-10). Not yet tested in the sim:
   UI window against X-Plane (part 2), SimBrief, pause, engine start.
 
 ## Working with the simulator
@@ -49,7 +49,7 @@ protocol, milestones and open points).
 | `plugin/tests/` | C unit tests (own mini framework, `CHECK`), run via `ctest` |
 | `plugin/tools/devhost.c` | Runs the plugin core with a mock simulator; stdin commands (`depart`, `arrive`, `gs 5`, `extpwr 0`, `cmd start`, `help`) |
 | `plugin/third_party/cjson/` | vendored cJSON 1.7.18 (MIT) |
-| `ui/smartload_ui/` | PySide6 app: `connection.py` (protocol client), `views/load.py`, `views/details.py`, `views/expert.py`, `views/options.py`, `simbrief.py`, `loadsheet_text.py` |
+| `ui/smartload_ui/` | PySide6 app: `connection.py` (protocol client), `views/load.py` (Load tab), `views/details.py` (Weights tab), `views/expert.py` (Cabin & doors tab + Expert box), `views/options.py` (Options window), `simbrief.py`, `loadsheet_text.py` |
 | `ui/tests/` | pytest; end-to-end tests start `plugin/build/smartload_devhost` |
 | `scripts/install_linux.sh` | build, test and install into X-Plane |
 
