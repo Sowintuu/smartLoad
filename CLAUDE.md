@@ -18,8 +18,10 @@ protocol, milestones and open points).
   verified (SPEC 9.2, dumps in `docs/toliss/`).
 - M4 done (ToLiss adapter, profiles, dataref probe, profile export), verified
   in the sim. M5 (doors, distribution modes, external changes, payload
-  stations, CG, Expert view) implemented and verified on the ToLiss A319.
-  Next: M5b (Expert extras), M6 (Windows/macOS, CI, release). Not yet tested in the sim:
+  stations, CG, Expert view) and M5b (Expert extras) done and verified
+  in the sim (A319, A346, A330). M6: CI workflow (Linux, Windows MSVC,
+  macOS) and Windows port written but not yet run on GitHub; packaging
+  and release open. User guide: `docs/USER_GUIDE.md`. Not yet tested in the sim:
   UI window against X-Plane (part 2), SimBrief, pause, engine start.
 
 ## Working with the simulator

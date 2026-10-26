@@ -47,12 +47,21 @@ echo "X-Plane up"
 # The API answers before the dataref and command lists are ready.
 pause 10
 for try in 1 2 3; do
-    if "$HERE/xp.py" flight "$ACF" "$APT" "$RAMP" 2>/dev/null \
-        | grep -q success; then
+    out=$("$HERE/xp.py" flight "$ACF" "$APT" "$RAMP" 2>&1)
+    case $out in
+    *success*)
         echo "flight loaded: $ACF"
         exit 0
-    fi
-    echo "flight load try $try failed" >&2
+        ;;
+    *"timed out"* | *"Remote end closed"* | *"Connection reset"*)
+        # X-Plane is busy loading the flight and did not answer: it loads
+        # anyway. A retry would start a second flight.
+        pause 30
+        echo "flight loading (no reply from X-Plane): $ACF"
+        exit 0
+        ;;
+    esac
+    echo "flight load try $try failed: $out" >&2
     pause 10
 done
 exit 1
