@@ -540,7 +540,9 @@ the A319), cargo FWD, AFT; modes 0 close, 1 auto, 2 open.
   state do not block.
 - Generic aircraft: doors only from a profile, using
   `sim/cockpit2/switches/door_open[index]` and
-  `sim/flightmodel2/misc/door_open_ratio[index]` (to verify).
+  `sim/flightmodel2/misc/door_open_ratio[index]` (verified with the
+  Laminar A330: 0 L1, 1 R1, 2 L2, 3 R2, 4 L3, 5 R3, 6/7 L4/R4 presumed,
+  8 forward cargo, 9 aft cargo, 10 bulk, 11 cockpit door).
 
 ## 8. Ground services: chocks and GPU
 
