@@ -257,9 +257,11 @@ class MainWindow(QMainWindow):
 
     def _apply_always_on_top(self, enabled):
         self.settings.always_on_top = bool(enabled)
+        # Changing window flags hides the window: ask before, show after.
+        visible = self.isVisible()
         self.setWindowFlag(Qt.WindowStaysOnTopHint, bool(enabled))
-        if self.isVisible():
-            self.show()  # needed after changing window flags
+        if visible:
+            self.show()
 
     # ---- connection events ------------------------------------------------
 

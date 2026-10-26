@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import Qt
 
 from conftest import requires_devhost, wait_until
 from smartload_ui.main_window import MainWindow
@@ -350,4 +351,16 @@ def test_update_loadsheet_does_not_resume(qapp, devhost, tmp_settings):
     assert wait_until(lambda: view.state["loadsheet"]["pax"] == 120)
     wait_until(lambda: False, 0.5)
     assert view.state.get("state") == "PAUSED"
+    window.close()
+
+
+def test_always_on_top_keeps_window_visible(qapp, tmp_settings):
+    window = MainWindow(Settings(port=1))
+    window.show()
+    assert wait_until(window.isVisible)
+    window.on_top_action.setChecked(True)
+    assert window.isVisible()
+    assert window.windowFlags() & Qt.WindowStaysOnTopHint
+    window.on_top_action.setChecked(False)
+    assert window.isVisible()
     window.close()
