@@ -21,7 +21,9 @@ protocol, milestones and open points).
   stations, CG, Expert view) and M5b (Expert extras) done and verified
   in the sim (A319, A346, A330). M6: CI workflow (Linux, Windows MSVC,
   macOS) and Windows port written but not yet run on GitHub; packaging
-  and release open. User guide: `docs/USER_GUIDE.md`. Not yet tested in the sim:
+  and release open. User guide: `docs/USER_GUIDE.md`.
+- Open (user decision, later): UI layout rework – options window + tabs
+  (SPEC open point O-9). Not yet tested in the sim:
   UI window against X-Plane (part 2), SimBrief, pause, engine start.
 
 ## Working with the simulator

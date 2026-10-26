@@ -1395,3 +1395,4 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | O-6 | Start of UI from plugin | Launching the Python UI from the X-Plane menu (nice to have). |
 | O-7 | UI packaging | pip install for v1; standalone executables later. |
 | O-8 | Generic datarefs | All names in 8.1 and 9.3 (incl. `acf_tank_X`, `ENGN_running`) to be verified in T1. |
+| O-9 | UI layout (user feedback 2026-10-26, to do later) | The window, especially the Expert level, is not intuitive. Plan: everything that does not change every flight (loading options, ground service rules, standard weights, window options, adapter override, diagnostics, …) moves to a separate **Options window**; the per-flight settings (loadsheet, cabin/holds/doors, controls, progress, ground services) get a **tabbed** layout instead of one long scrolling page. |
