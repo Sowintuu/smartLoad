@@ -92,7 +92,11 @@ class LoadView(QWidget):
     # ---- construction -----------------------------------------------------
 
     def _build(self):
-        layout = QVBoxLayout(self)
+        # Two pages for the main window's tabs: "Preparation" (SimBrief,
+        # loadsheet) and "Load" (everything needed while operating).
+        self.prep_page = QWidget(self)
+        self.load_page = QWidget(self)
+        layout = QVBoxLayout(self.prep_page)
         layout.setContentsMargins(0, 0, 0, 0)
 
         sb_box = QGroupBox("SimBrief")
@@ -155,6 +159,8 @@ class LoadView(QWidget):
             if standard:
                 self.standard_widgets += [label_widget, widget]
         layout.addWidget(sheet_box)
+        layout = QVBoxLayout(self.load_page)
+        layout.setContentsMargins(0, 0, 0, 0)
 
         controls = QGridLayout()
         self.start_button = QPushButton("Start loading")

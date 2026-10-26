@@ -91,8 +91,9 @@ class OptionsView(QWidget):
         form.addRow(self.unload_parallel)
         form.addRow("Latest boarding start", self.boarding_delay)
         self.boarding_delay.setToolTip(
-            "Boarding starts when fuelling is done, but at the latest this "
-            "long after the start")
+            "After you press Start loading, boarding begins by itself once "
+            "fuelling is complete – or after this time if fuelling takes "
+            "longer (only with \"Fuelling with passengers on board\")")
         form.addRow("Fuel flow", self.fuel_rate)
         form.addRow(self.pause_fuel)
         form.addRow(self.overfill)
@@ -141,15 +142,16 @@ class OptionsView(QWidget):
         auto_form = QFormLayout(auto_box)
         self.auto_checks = {}
         for key, text in (
-                ("arrival_chocks", "Chocks on arrival"),
-                ("arrival_gpu", "GPU on arrival"),
-                ("auto_deboard", "Deboard automatically after arrival"),
-                ("departure_gpu", "Remove GPU when EXT PWR is off"),
-                ("departure_chocks",
-                 "Remove chocks when the parking brake is set"),
-                ("remove_on_beacon", "Remove chocks and GPU at beacon on"),
                 ("session_start_ground_services",
-                 "Chocks and GPU when starting at a gate")):
+                 "Flight start: chocks and GPU when starting at a gate"),
+                ("departure_gpu", "Departure: remove GPU when EXT PWR is off"),
+                ("departure_chocks",
+                 "Departure: remove chocks when the parking brake is set"),
+                ("remove_on_beacon",
+                 "Departure: remove chocks and GPU at beacon on"),
+                ("arrival_chocks", "Arrival: chocks"),
+                ("arrival_gpu", "Arrival: GPU"),
+                ("auto_deboard", "Arrival: deboard automatically")):
             check = QCheckBox(text)
             check.toggled.connect(
                 lambda on, k=key: self._send({"auto": {k: on}}))
@@ -161,10 +163,13 @@ class OptionsView(QWidget):
         self.deboard_delay.setSuffix(" s")
         self.deboard_delay.valueChanged.connect(
             lambda v: self._send({"auto": {"deboard_delay_s": v}}))
-        auto_form.addRow("Deboarding starts after", self.deboard_delay)
+        auto_form.addRow("Arrival: deboarding starts after",
+                         self.deboard_delay)
         self.tabs.addTab(_page(auto_box), "Ground services")
 
-        ui_box = QGroupBox("Window options")
+        sb_box = QGroupBox("SimBrief")
+        sb_form = QFormLayout(sb_box)
+        ui_box = QGroupBox("Window")
         ui_form = QFormLayout(ui_box)
         self.use_sb_weights = QCheckBox("Use SimBrief pax and bag weights")
         self.use_sb_weights.setToolTip(
@@ -183,7 +188,8 @@ class OptionsView(QWidget):
             box_widget.setChecked(getattr(settings, attr))
             box_widget.toggled.connect(
                 lambda on, a=attr: self._set_ui_option(a, on))
-            ui_form.addRow(box_widget)
+            (ui_form if attr == "show_loadsheet_on_complete"
+             else sb_form).addRow(box_widget)
         units_row = QHBoxLayout()
         self.unit_buttons = {}
         group = QButtonGroup(self)
@@ -203,7 +209,7 @@ class OptionsView(QWidget):
                                "\"Keep Above Others\" of the window menu)")
         self.on_top.toggled.connect(self.on_top_toggled)
         ui_form.addRow(self.on_top)
-        self.tabs.addTab(_page(ui_box), "Window")
+        self.tabs.addTab(_page(sb_box, ui_box), "Other")
 
         diag_box = QGroupBox("Diagnostics")
         diag = QVBoxLayout(diag_box)
@@ -337,10 +343,11 @@ class OptionsView(QWidget):
         self.ui_options_changed.emit()
 
 
-def _page(box):
-    """A tab page with the group box at the top."""
+def _page(*boxes):
+    """A tab page with the group boxes at the top."""
     page = QWidget()
     layout = QVBoxLayout(page)
-    layout.addWidget(box)
+    for box in boxes:
+        layout.addWidget(box)
     layout.addStretch(1)
     return page

@@ -179,7 +179,8 @@ class MainWindow(QMainWindow):
         self.view.expert = self.expert
         self.view.set_expert_box(self.expert.ops_box)
         self.tabs = QTabWidget()
-        self.tabs.addTab(_scrolled(self.view), "Load")
+        self.tabs.addTab(_scrolled(self.view.prep_page), "Preparation")
+        self.tabs.addTab(_scrolled(self.view.load_page), "Load")
         self.tabs.addTab(_scrolled(self.details), "Weights")
         self.tabs.addTab(_scrolled(self.expert), "Cabin && doors")
         # tabs above, log below; the user can move the border
@@ -264,13 +265,13 @@ class MainWindow(QMainWindow):
         settings_mod.save(self.settings)
 
     def _apply_detail_level(self):
-        """Simple: Load tab only; Standard: + Weights; Expert: + Cabin &
-        doors and the Expert box in the Load tab."""
+        """Simple: Preparation and Load; Standard: + Weights; Expert: +
+        Cabin & doors and the Expert box in the Load tab."""
         level = self.settings.detail_level
         self.view.set_detail_level(level)
-        self.tabs.setTabVisible(1, level != "simple")
+        self.tabs.setTabVisible(2, level != "simple")
         self.expert.active = level == "expert"
-        self.tabs.setTabVisible(2, self.expert.active)
+        self.tabs.setTabVisible(3, self.expert.active)
         self.expert.ops_box.setVisible(self.expert.active)
 
     def loadsheet_text(self):

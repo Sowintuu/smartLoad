@@ -371,21 +371,21 @@ def test_tabs_and_options_window(qapp, tmp_settings):
     window.show()
     tabs = window.tabs
     assert [tabs.tabText(i) for i in range(tabs.count())] == [
-        "Load", "Weights", "Cabin && doors"]
-    assert tabs.isTabVisible(0) and not tabs.isTabVisible(1)
-    assert not tabs.isTabVisible(2)
+        "Preparation", "Load", "Weights", "Cabin && doors"]
+    assert tabs.isTabVisible(0) and tabs.isTabVisible(1)
+    assert not tabs.isTabVisible(2) and not tabs.isTabVisible(3)
     window.set_detail_level("standard")
-    assert tabs.isTabVisible(1) and not tabs.isTabVisible(2)
-    assert not window.expert.ops_box.isVisibleTo(window)
+    assert tabs.isTabVisible(2) and not tabs.isTabVisible(3)
+    assert window.expert.ops_box.isHidden()
     window.set_detail_level("expert")
-    assert tabs.isTabVisible(2)
-    assert window.expert.ops_box.isVisibleTo(window)
+    assert tabs.isTabVisible(3)
+    assert not window.expert.ops_box.isHidden()
 
     window.show_options()
     options = window.options_view
     assert window.options_dialog.isVisible()
     assert [options.tabs.tabText(i) for i in range(options.tabs.count())] \
-        == ["Loading", "Ground services", "Window", "Diagnostics"]
+        == ["Loading", "Ground services", "Other", "Diagnostics"]
     options.unit_buttons["lbs"].setChecked(True)
     assert window.settings.units == "lbs"
     window.options_dialog.close()

@@ -65,8 +65,9 @@ or the commands `smartLoad/…` (bindable in X-Plane's keyboard settings).
 At the top: connection and aircraft. Below that, tabs, and the event log
 at the bottom (drag the border to give it more or less room).
 
-- **Load**: SimBrief, the loadsheet form, the controls, chocks and GPU,
-  and the progress.
+- **Preparation**: SimBrief and the loadsheet form.
+- **Load**: everything you need while loading on one page – the controls,
+  chocks and GPU, and the progress.
 - **Weights**: ZFW / TOW / LAW (plan, target, actual, max – red when above
   a limit), CG (% MAC, ToLiss), fuel in kg and litres, tanks and holds.
 - **Cabin & doors**: distribution of the passengers (even, front first,
@@ -74,8 +75,8 @@ at the bottom (drag the border to give it more or less room).
   whether it has its own bulk/ULD loader), which passenger doors to use and
   their boarding rate, and the live state of every door.
 
-**View → Detail level** decides how much you see: *Simple* only the Load
-tab with passengers, cargo and block fuel; *Standard* adds passenger and
+**View → Detail level** decides how much you see: *Simple* only Preparation
+and Load with passengers, cargo and block fuel; *Standard* adds passenger and
 bag weights, bags, taxi and trip fuel and the Weights tab; *Expert* adds
 the Cabin & doors tab and, in the Load tab, buttons to start boarding,
 cargo or fuelling on their own and a random seed for reproducible runs.
@@ -85,9 +86,9 @@ cargo or fuelling on their own and a random seed for reproducible runs.
   holds while passengers deboard, latest boarding start, fuel flow and the
   other loading rules, standard weights.
 - *Ground services*: each automatic chocks/GPU/deboarding rule.
-- *Window*: SimBrief weights, bag split, automatic loadsheet, units,
-  always on top (no effect under Wayland – use your window manager's
-  "keep above").
+- *Other*: SimBrief (passenger/bag weights, bag split) and Window
+  (automatic loadsheet, units, always on top (no effect under Wayland – use your window manager's
+  "keep above")).
 - *Diagnostics*: the adapter for this aircraft, the raw inputs smartLoad
   reads (on ground, ground speed, engines, parking brake, beacon), the
   dataref probe and the profile export.

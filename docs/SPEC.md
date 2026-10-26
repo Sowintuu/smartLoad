@@ -1127,15 +1127,17 @@ The user selects the level in the menu; it can be changed at any time without
 losing data.
 
 **Layout (O-9, 2026-10-26):** header (connection, aircraft line), tabs
-**Load** (SimBrief, loadsheet, controls, Expert box, ground services,
-progress), **Weights** (weights table with Plan/Target/Actual/Max, CG,
+**Preparation** (SimBrief, loadsheet), **Load** (controls, Expert box,
+ground services, progress – everything needed while operating on one
+page), **Weights** (weights table with Plan/Target/Actual/Max, CG,
 fuel in kg and litres, tanks, holds) and **Cabin & doors** (distribution,
 pax per zone, freight per hold, doors), and the event log below (border
-movable). Simple shows only the Load tab, Standard adds Weights, Expert adds
+movable). Simple shows Preparation and Load, Standard adds Weights, Expert adds
 Cabin & doors and the Expert box (single operations, seed) in the Load tab.
 Settings that do not change every flight are in the **Options window**
-(Settings → Options…, Ctrl+,) with the tabs Loading, Ground services,
-Window (SimBrief weights, bag split, loadsheet, units, always on top) and
+(Settings → Options…, Ctrl+,) with the tabs Loading, Ground services
+(labels say Flight start / Departure / Arrival), Other (sections SimBrief:
+weights, bag split; Window: loadsheet, units, always on top) and
 Diagnostics (adapter override, raw inputs, probe, export). The Plan column
 shows a fetched SimBrief plan right away. The lists below say which level
 shows a function; where it sits follows this layout.
@@ -1419,3 +1421,5 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | O-8 | Generic datarefs | All names in 8.1 and 9.3 (incl. `acf_tank_X`, `ENGN_running`) to be verified in T1. |
 | O-9 | UI layout | Done 2026-10-26: tabs + Options window (12.2). |
 | O-10 | Always on top under Wayland (v1.1) | KWin ignores Qt's stay-on-top hint for Wayland windows (tested 2026-10-26, KDE Plasma): the option has no effect there. Workarounds today: KDE "Keep Above Others" (Alt+F3) / window rule, or `QT_QPA_PLATFORM=xcb`. Works on X11, Windows, macOS (to verify). |
+| O-11 | Fuelling with passengers on board (user, 2026-10-26, later) | Seat belt signs must be off: show a warning if they are on, but do not stop fuelling. Needs the seat belt sign dataref (generic `sim/cockpit/switches/fasten_seat_belts`, ToLiss own). |
+| O-12 | Chocks and parking brake when loaded (user, 2026-10-26, later) | New option, default on: when loading is complete, chocks are placed (if not) and the parking brake is released (the aircraft rests on the chocks, as in the Airbus procedure). |
