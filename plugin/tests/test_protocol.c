@@ -180,7 +180,8 @@ static void test_client_limit(void)
         sleep_ms(2);
     }
     CHECK(client_connect(&clients[0], sl_app_port(app)) == 0);
-    client_send(&clients[0], "{\"type\":\"hello\",\"payload\":{\"protocol\":1}}\n");
+    client_send(&clients[0],
+                "{\"type\":\"hello\",\"payload\":{\"protocol\":1}}\n");
     msg = expect(&clients[0], app, "welcome");
     CHECK(msg != NULL);
     cJSON_Delete(msg);

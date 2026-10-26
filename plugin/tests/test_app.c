@@ -929,7 +929,8 @@ static int seeded_run(int *fuel_running)
     connect_and_greet(&c, app);
     CHECK(is_ack(request(&c, app,
                          "{\"type\":\"set_loadsheet\",\"id\":1,\"payload\":"
-                         "{\"pax\":150,\"block_fuel_kg\":9000,\"seed\":7}}\n")));
+                         "{\"pax\":150,\"block_fuel_kg\":9000,"
+                         "\"seed\":7}}\n")));
     CHECK(is_ack(request(&c, app,
                          "{\"type\":\"set_time_factor\",\"id\":2,"
                          "\"payload\":{\"factor\":10}}\n")));

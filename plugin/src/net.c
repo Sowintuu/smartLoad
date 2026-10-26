@@ -350,7 +350,8 @@ static void accept_clients(sl_net *net)
         }
         if (slot == NULL) {
             static const char msg[] =
-                "{\"type\":\"error\",\"payload\":{\"code\":\"too_many_clients\","
+                "{\"type\":\"error\",\"payload\":"
+                "{\"code\":\"too_many_clients\","
                 "\"message\":\"Too many clients connected\"}}\n";
             SL_WARN("net: rejecting client, %d clients connected",
                     SL_NET_MAX_CLIENTS);

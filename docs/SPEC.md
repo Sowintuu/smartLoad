@@ -806,7 +806,8 @@ under "Diagnostics") that:
 - **Export aircraft profile** writes a profile skeleton of the current
   aircraft to `Resources/plugins/smartLoad/exports/<acf name>.json`: match
   (`acf_file` regex, ICAO), adapter, DOW/MTOW and the current layout (zones
-  only if seats are known, holds, tank names and sequence). It is a valid
+  only if seats are known, with stations; doors; holds with cargo door,
+  station and loader rate; tank names and sequence). It is a valid
   profile; it is not used until moved to `profiles/` or the aircraft folder
   (as `smartLoad.json`) and completed (MZFW, MLW, seats, hold limits).
 

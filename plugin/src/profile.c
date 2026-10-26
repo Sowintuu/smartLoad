@@ -149,7 +149,8 @@ static const cJSON *get_typed(parse_ctx *ctx, const cJSON *obj,
         return NULL;
     }
     if (array ? !cJSON_IsArray(item) : !cJSON_IsObject(item)) {
-        field_error(ctx, field, array ? "must be an array" : "must be an object");
+        field_error(ctx, field,
+                    array ? "must be an array" : "must be an object");
         return NULL;
     }
     return item;
@@ -846,15 +847,52 @@ static cJSON *export_json(const sl_aircraft_info *info,
             obj = cJSON_CreateObject();
             cJSON_AddStringToObject(obj, "name", layout->zones[i].name);
             cJSON_AddNumberToObject(obj, "seats", layout->zones[i].seats);
+            if (layout->zones[i].station > 0) {
+                cJSON_AddNumberToObject(obj, "station",
+                                        layout->zones[i].station - 1);
+            }
+            cJSON_AddItemToArray(arr, obj);
+        }
+    }
+    if (layout->n_doors > 0) {
+        arr = cJSON_AddArrayToObject(root, "doors");
+        for (i = 0; i < layout->n_doors; i++) {
+            const sl_door *d = &layout->doors[i];
+            obj = cJSON_CreateObject();
+            cJSON_AddStringToObject(obj, "id", d->name);
+            cJSON_AddStringToObject(obj, "type",
+                                    d->type == SL_DOOR_PAX ? "pax" : "cargo");
+            cJSON_AddNumberToObject(obj, "index", d->index);
+            if (d->board_rate > 0.0) {
+                cJSON_AddNumberToObject(obj, "boarding_rate", d->board_rate);
+            }
+            if (d->deboard_rate > 0.0) {
+                cJSON_AddNumberToObject(obj, "deboarding_rate",
+                                        d->deboard_rate);
+            }
+            if (d->default_used) {
+                cJSON_AddBoolToObject(obj, "default", 1);
+            }
             cJSON_AddItemToArray(arr, obj);
         }
     }
     arr = cJSON_AddArrayToObject(root, "holds");
     for (i = 0; i < layout->n_holds; i++) {
+        const sl_hold *h = &layout->holds[i];
         obj = cJSON_CreateObject();
-        cJSON_AddStringToObject(obj, "name", layout->holds[i].name);
-        if (layout->holds[i].max_kg > 0.0) {
-            cJSON_AddNumberToObject(obj, "max_kg", layout->holds[i].max_kg);
+        cJSON_AddStringToObject(obj, "name", h->name);
+        if (h->max_kg > 0.0) {
+            cJSON_AddNumberToObject(obj, "max_kg", h->max_kg);
+        }
+        if (h->door > 0 && h->door <= layout->n_doors) {
+            cJSON_AddStringToObject(obj, "door",
+                                    layout->doors[h->door - 1].name);
+        }
+        if (h->station > 0) {
+            cJSON_AddNumberToObject(obj, "station", h->station - 1);
+        }
+        if (h->rate_kg_min > 0.0) {
+            cJSON_AddNumberToObject(obj, "rate_kg_min", h->rate_kg_min);
         }
         cJSON_AddItemToArray(arr, obj);
     }
