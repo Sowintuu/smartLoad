@@ -452,6 +452,56 @@ static void test_hold_rates(void)
     CHECK(fabs(sl_engine_eta(&e, SL_OP_CARGO) - opt.cargo_setup_s
                - 3000.0 * 60.0 / 1000.0)
           < 1.0);
+
+    /* Uneven holds: each loader at its own rate, the big hold decides. */
+    sheet.manual_holds = 1;
+    sheet.hold_cargo_kg[0] = 2500.0;
+    sheet.hold_cargo_kg[1] = 500.0;
+    set_sheet(&e, &sheet);
+    sl_engine_start(&e, SL_OP_BIT(SL_OP_CARGO));
+    CHECK(fabs(sl_engine_eta(&e, SL_OP_CARGO) - opt.cargo_setup_s
+               - 2500.0 * 60.0 / 500.0)
+          < 1.0);
+    {
+        sl_engine_inputs none = {0, 0, 0.0, 0, 0};
+        int i;
+        for (i = 0; i < 4000 && sl_engine_busy(&e); i++) {
+            sl_engine_step(&e, 0.1, &none);
+        }
+        /* 2500 kg at 500 kg/min (+-20 % noise) plus setup: not faster */
+        CHECK(e.run_time > opt.cargo_setup_s * 0.7 + 2500.0 * 60.0 / 600.0);
+        CHECK(fabs(e.current.cargo_kg[0] - 2500.0) < 0.01);
+    }
+}
+
+/* "Start" while loading must not restart a finished fuelling. */
+static void test_add_keeps_done(void)
+{
+    sl_engine_options opt;
+    sl_engine e;
+    sl_loadsheet sheet;
+    sl_engine_inputs none = {0, 0, 0.0, 0, 0};
+    double fuel;
+    int i;
+
+    sl_engine_default_options(&opt);
+    opt.parallel = 1;
+    init_engine(&e, &opt, 4);
+    make_sheet(&sheet, 400, 100, 0.0, 6000.0); /* boarding outlasts fuel */
+    set_sheet(&e, &sheet);
+    sl_engine_start(&e, SL_OP_BIT(SL_OP_FUEL) | SL_OP_BIT(SL_OP_PAX));
+    for (i = 0; i < 20000 && e.ops[SL_OP_FUEL].status != SL_OP_DONE; i++) {
+        sl_engine_step(&e, 0.1, &none);
+    }
+    fuel = sl_load_fuel(&e.current, &e.layout);
+    CHECK(e.ops[SL_OP_PAX].status != SL_OP_DONE);
+    sl_engine_add(&e, SL_OPS_ALL);
+    CHECK(e.ops[SL_OP_FUEL].status == SL_OP_DONE);
+    CHECK(e.ops[SL_OP_CARGO].status == SL_OP_WAITING); /* bags */
+    for (i = 0; i < 100; i++) {
+        sl_engine_step(&e, 0.1, &none);
+    }
+    CHECK(sl_load_fuel(&e.current, &e.layout) == fuel);
 }
 
 static void test_pause_block_finish(void)
@@ -677,6 +727,8 @@ static void test_unloading(void)
     sl_engine_set_current(&e, &full);
     sl_engine_set_target(&e, &empty, 84.0, 15.0);
     sl_engine_start(&e, SL_OP_BIT(SL_OP_PAX) | SL_OP_BIT(SL_OP_CARGO));
+    /* The cargo ETA includes the deboarding. */
+    CHECK(sl_engine_eta(&e, SL_OP_CARGO) > sl_engine_eta(&e, SL_OP_PAX));
     for (i = 0; i < 20000 && sl_engine_busy(&e); i++) {
         sl_engine_step(&e, 0.1, &none);
         if (sl_load_pax(&e.current, &e.layout) > 0) {
@@ -712,6 +764,7 @@ void test_engine(void)
     test_distribution_modes();
     test_doors();
     test_hold_rates();
+    test_add_keeps_done();
     test_weights_and_limits();
     test_realistic_sequence();
     test_sequence_options();

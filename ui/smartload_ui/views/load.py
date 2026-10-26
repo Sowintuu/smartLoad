@@ -563,23 +563,32 @@ class LoadView(QWidget):
                              lambda msg: self._reply_ok(msg, what))
 
     def _on_start(self):
-        self.start_ops("all")
+        """Start loading; while loading "Update loadsheet", while
+        unloading "Save for next flight": then only the loadsheet."""
+        self._send_sheet_then(lambda: self._command(
+            "start", {"ops": "all"}, "Start"))
 
     def start_ops(self, ops, what="Start"):
-        """Sends the loadsheet (if needed) and starts ops ("all" or a list
-        of "pax", "cargo", "fuel")."""
+        """Expert: starts single operations (list of "pax", "cargo",
+        "fuel"), also while others are loading."""
         plugin_state = self.state.get("state")
-        payload = self.loadsheet_payload()
-        if plugin_state in RUNNING and not self._form_dirty:
+        if plugin_state == "LOADING" and not self._form_dirty:
             self._command("start", {"ops": ops}, what)
             return
+        self._send_sheet_then(
+            lambda: self._command("start", {"ops": ops}, what),
+            also_in=("LOADING",))
+
+    def _send_sheet_then(self, start, also_in=()):
+        plugin_state = self.state.get("state")
+        payload = self.loadsheet_payload()
 
         def after_loadsheet(message):
             if not self._reply_ok(message, "Loadsheet"):
                 return
             self._form_dirty = False
-            if plugin_state in STARTABLE or plugin_state in RUNNING:
-                self._command("start", {"ops": ops}, what)
+            if plugin_state in STARTABLE or plugin_state in also_in:
+                start()
             elif plugin_state in STORE_ONLY:
                 self.log_message.emit(
                     "Loadsheet saved; loading can start after arrival",

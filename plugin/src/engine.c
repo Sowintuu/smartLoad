@@ -338,8 +338,9 @@ void sl_engine_add(sl_engine *e, int mask)
 
     for (k = 0; k < SL_OP_COUNT; k++) {
         sl_op *op = &e->ops[k];
-        if (!(mask & SL_OP_BIT(k))
-            || (op->status != SL_OP_IDLE && op->status != SL_OP_DONE)) {
+        /* Only operations that did not run: restarting a finished fuelling
+         * would draw a new overfill and pump the old one back out. */
+        if (!(mask & SL_OP_BIT(k)) || op->status != SL_OP_IDLE) {
             continue;
         }
         if (k == SL_OP_FUEL) {
@@ -453,7 +454,7 @@ static void begin_setup(sl_engine *e, sl_op_kind kind)
             sl_rng_exp(&e->rng, 60.0 / (op->rate * e->door_factor));
         break;
     case SL_OP_CARGO:
-        op->rate = e->opt.freight_rate_kg_min;
+        /* freight rates per hold: hold_rates() */
         op->next_event = sl_rng_exp(&e->rng, 60.0 / e->opt.bag_rate_min);
         break;
     case SL_OP_FUEL:
@@ -563,61 +564,86 @@ static int bags_available(const sl_engine *e)
     return (int)floor(target * share + 1e-9);
 }
 
-/* Moves up to amount kg of freight; returns the moved mass. */
 /*
- * Freight rate now: holds with their own loader (profile: bulk/ULD) work
- * in parallel, so their rates add up; the others share one loader.
+ * Freight rate of each hold in kg/s (direction +1 load, -1 unload): a hold
+ * with its own loader (profile: bulk/ULD) works at that rate, the others
+ * share one loader at the option rate, split by what they still need.
  */
-static double freight_rate(const sl_engine *e)
+static void hold_rates(const sl_engine *e, int direction, double *rate)
 {
-    double rate = 0.0;
-    int shared = 0;
+    double shared_need = 0.0;
     int i;
 
     for (i = 0; i < e->layout.n_holds; i++) {
-        if (fabs(e->target.cargo_kg[i] - e->current.cargo_kg[i])
-            < CARGO_EPS_KG) {
-            continue;
+        double need = (e->target.cargo_kg[i] - e->current.cargo_kg[i])
+                      * direction;
+        if (need > 0.0 && e->layout.holds[i].rate_kg_min <= 0.0) {
+            shared_need += need;
         }
-        if (e->layout.holds[i].rate_kg_min > 0.0) {
-            rate += e->layout.holds[i].rate_kg_min;
+    }
+    for (i = 0; i < e->layout.n_holds; i++) {
+        double need = (e->target.cargo_kg[i] - e->current.cargo_kg[i])
+                      * direction;
+        if (need <= 0.0) {
+            rate[i] = 0.0;
+        } else if (e->layout.holds[i].rate_kg_min > 0.0) {
+            rate[i] = e->layout.holds[i].rate_kg_min / 60.0;
         } else {
-            shared = 1;
+            rate[i] = e->opt.freight_rate_kg_min / 60.0 * need / shared_need;
         }
     }
-    if (shared || rate <= 0.0) {
-        rate += e->opt.freight_rate_kg_min;
-    }
-    return rate;
 }
 
-static double move_freight(sl_engine *e, double amount, int direction)
+/* Seconds until all freight is moved (without noise). */
+static double freight_time(const sl_engine *e)
 {
-    double need_sum = 0.0;
+    double rate[SL_MAX_HOLDS];
+    double longest = 0.0;
+    int direction = sign_of(freight_diff(e));
     int i;
 
-    for (i = 0; i < e->layout.n_holds; i++) {
-        double need = (e->target.cargo_kg[i] - e->current.cargo_kg[i])
-                      * direction;
-        if (need > 0.0) {
-            need_sum += need;
-        }
-    }
-    if (need_sum <= 0.0) {
+    if (direction == 0) {
         return 0.0;
     }
-    if (amount > need_sum) {
-        amount = need_sum;
+    hold_rates(e, direction, rate);
+    for (i = 0; i < e->layout.n_holds; i++) {
+        double need = fabs(e->target.cargo_kg[i] - e->current.cargo_kg[i]);
+        if (rate[i] > 0.0 && need / rate[i] > longest) {
+            longest = need / rate[i];
+        }
     }
+    return longest;
+}
+
+/*
+ * Moves freight for up to t seconds, every hold at its rate. Returns the
+ * time used: t, or less if all holds are done earlier (0 = nothing to do).
+ */
+static double move_freight(sl_engine *e, double t, int direction)
+{
+    double rate[SL_MAX_HOLDS];
+    double used = 0.0;
+    int i;
+
+    hold_rates(e, direction, rate);
     for (i = 0; i < e->layout.n_holds; i++) {
         double need = (e->target.cargo_kg[i] - e->current.cargo_kg[i])
                       * direction;
-        if (need > 0.0) {
-            e->current.cargo_kg[i] += direction * amount * need / need_sum;
+        double r = rate[i] * e->freight_noise;
+        double amount;
+        if (r <= 0.0) {
+            continue;
+        }
+        amount = need < r * t ? need : r * t;
+        e->current.cargo_kg[i] += direction * amount;
+        if (amount / r > used) {
+            used = amount / r;
         }
     }
-    e->load_changed = 1;
-    return amount;
+    if (used > 0.0) {
+        e->load_changed = 1;
+    }
+    return used;
 }
 
 static void run_cargo(sl_engine *e, double dt)
@@ -659,12 +685,11 @@ static void run_cargo(sl_engine *e, double dt)
             e->load_changed = 1;
             op->next_event = sl_rng_exp(&e->rng, 60.0 / e->opt.bag_rate_min);
         } else if (freight_dir != 0) {
-            double rate = freight_rate(e) / 60.0 * e->freight_noise;
-            double moved = move_freight(e, rate * t, freight_dir);
-            if (moved <= 0.0) {
+            double used = move_freight(e, t, freight_dir);
+            if (used <= 0.0) {
                 return;
             }
-            t -= moved / rate;
+            t -= used;
         } else {
             return;
         }
@@ -891,8 +916,7 @@ static double work_time(const sl_engine *e, sl_op_kind kind)
         return fabs((double)pax_diff(e)) * 60.0 / (rate * e->door_factor);
     }
     case SL_OP_CARGO: {
-        double f = fabs(freight_diff(e));
-        return f * 60.0 / freight_rate(e)
+        return freight_time(e)
                + fabs((double)bags_diff(e)) * 60.0 / e->opt.bag_rate_min;
     }
     case SL_OP_FUEL: {
@@ -923,6 +947,10 @@ double sl_engine_eta(const sl_engine *e, sl_op_kind kind)
                 }
             }
             eta += wait > 0.0 ? wait : 0.0;
+        } else if (kind == SL_OP_CARGO && !may_start(e, kind)) {
+            /* unloading after the passengers (unload_parallel off) */
+            double pax_eta = sl_engine_eta(e, SL_OP_PAX);
+            eta += pax_eta > 0.0 ? pax_eta : 0.0;
         }
         return eta;
     case SL_OP_SETUP:

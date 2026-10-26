@@ -99,6 +99,14 @@ def test_expert_extras(qapp, devhost, tmp_settings):
     assert expert.phase_label.text().startswith("on ground yes")
     assert expert.fuel_label.text().startswith("3,000 kg = 3,750 l")
 
+    # Adapter override (IDLE only)
+    assert expert.adapter.isEnabled()
+    expert.adapter.setCurrentIndex(expert.adapter.findData("generic"))
+    assert wait_until(lambda: window.aircraft.get("adapter_override")
+                      == "generic")
+    assert "Adapter: generic" in window.log_view.toPlainText()
+    assert wait_until(lambda: len(expert.zone_spins) == 2)
+
     expert.seed.setValue(42)
     expert.door_rates["L1"].setValue(25)
     payload = view.loadsheet_payload()
@@ -120,10 +128,5 @@ def test_expert_extras(qapp, devhost, tmp_settings):
     assert not expert.adapter.isEnabled()  # not while loading
     window.view._command("abort")
     assert wait_until(lambda: view.state.get("state") == "PLANNED")
-
-    # Adapter override
-    expert.adapter.setCurrentIndex(expert.adapter.findData("generic"))
-    assert wait_until(lambda: window.aircraft.get("adapter_override")
-                      == "generic")
-    assert "Adapter: generic" in window.log_view.toPlainText()
+    assert not expert.adapter.isEnabled()  # only without a loadsheet
     window.close()

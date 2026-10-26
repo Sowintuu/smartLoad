@@ -394,8 +394,9 @@ PLUGIN_API void XPluginReceiveMessage(XPLMPluginID from, int msg,
     /* PLANE_LOADED: param is the plane index, 0 is the user aircraft.
      * AIRPORT_LOADED comes with every new flight, also when the aircraft
      * stays the same (no PLANE_LOADED then). */
-    if ((msg == XPLM_MSG_PLANE_LOADED && (intptr_t)param == 0)
-        || msg == XPLM_MSG_AIRPORT_LOADED) {
-        sl_app_aircraft_loaded(g_app);
+    if (msg == XPLM_MSG_PLANE_LOADED && (intptr_t)param == 0) {
+        sl_app_aircraft_loaded(g_app, 1);
+    } else if (msg == XPLM_MSG_AIRPORT_LOADED) {
+        sl_app_aircraft_loaded(g_app, 0);
     }
 }

@@ -400,8 +400,9 @@ Expert options:
 - Unloading uses the same rates (slightly faster by default).
 - M5b: profile `holds[].type` `bulk` (300 kg/min) or `uld` (500 kg/min)
   or `rate_kg_min` gives a hold its own loader; such holds work in
-  parallel (rates add up), the others share one loader at the option
-  rate. Shipped: A319 bulk, A346 ULD.
+  parallel, each at most at its own rate; the others share one loader at
+  the option rate. The ETA is the slowest hold. Shipped: A319 bulk, A346
+  ULD.
 - Unloading runs in parallel with deboarding by default (bags first, then
   freight); option `unload_parallel` off (UI: "Unload the holds while
   passengers deboard"): the holds wait for the last passenger (decision
@@ -955,8 +956,8 @@ named. Unit conversion is done only in the UI.
 | `get_state` | – | Request a full `state` message. |
 | `get_aircraft` | – | Request `aircraft` (identity, adapter, profile, capabilities, limits). |
 | `set_loadsheet` | loadsheet (11.5) | Set or change the target. |
-| `start` | `{ops: ["pax","cargo","fuel"] \| "all"}` | Start operations (default all). During loading it adds operations that are not running ("Start fuelling" while boarding). |
-| `set_adapter` | `{adapter: auto\|generic\|toliss}` | Adapter override for the current aircraft (Expert); sets the aircraft up again; not while loading/unloading; forgotten when another aircraft loads. |
+| `start` | `{ops: ["pax","cargo","fuel"] \| "all"}` | Start operations (default all). During loading it adds operations that have not run yet ("Start fuelling" while boarding); finished ones are not restarted. |
+| `set_adapter` | `{adapter: auto\|generic\|toliss}` | Adapter override for the current aircraft (Expert): only in `IDLE` (it sets the aircraft up again, which resets the turnaround); the payload is kept; kept for new flights with the same aircraft, forgotten when another aircraft loads. |
 | `pause` / `resume` | – | Pause/resume all operations. |
 | `abort` | – | Stop operations, keep current load. |
 | `deboard` | – | Start deboarding + unloading (fuel stays). |

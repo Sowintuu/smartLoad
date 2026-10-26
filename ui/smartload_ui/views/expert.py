@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from smartload_ui import display
-from smartload_ui.views.load import RUNNING, STARTABLE, MassSpinBox
+from smartload_ui.views.load import STARTABLE, MassSpinBox
 
 # (label, protocol value)
 ADAPTERS = (("Automatic", "auto"), ("Generic", "generic"),
@@ -295,13 +295,19 @@ class ExpertView(QWidget):
                       self.settings.units)
             if current_kg is not None else "-")
         self.phase_label.setText(phase_text(state.get("phase")))
-        can_start = state.get("state") in STARTABLE + RUNNING
+        # the plugin adds operations while loading; paused or unloading
+        # it cannot
+        can_start = state.get("state") in STARTABLE + ("LOADING",)
+        loading = state.get("state") == "LOADING"
         ops = state.get("ops") or {}
         for op, button in self.op_buttons.items():
             status = (ops.get(op) or {}).get("status", "idle")
             button.setEnabled(bool(state) and can_start
-                              and status in ("idle", "done"))
-        self.adapter.setEnabled(state.get("state") not in RUNNING)
+                              and (status == "idle"
+                                   or (status == "done" and not loading)))
+        # another adapter sets the aircraft up again: only without a
+        # loadsheet
+        self.adapter.setEnabled(state.get("state") == "IDLE")
 
     # ---- internals --------------------------------------------------------
 

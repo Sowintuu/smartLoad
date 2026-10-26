@@ -64,6 +64,7 @@ struct sl_app {
     sl_profile profile;
     int has_profile;
     char adapter_override[16];  /* "" = profile / detection */
+    int keep_load;              /* next setup keeps the payload */
     /* "flight" and "plan" objects of the loadsheet, echoed in the state */
     cJSON *sheet_flight;
     cJSON *sheet_plan;
@@ -185,6 +186,16 @@ static cJSON *welcome_payload(const sl_app *app)
     return p;
 }
 
+/* A rate or similar: the value, or null if 0 (unknown / default). */
+static void add_number_or_null(cJSON *obj, const char *key, double value)
+{
+    if (value > 0.0) {
+        cJSON_AddNumberToObject(obj, key, round(value * 10.0) / 10.0);
+    } else {
+        cJSON_AddNullToObject(obj, key);
+    }
+}
+
 /* XP12 payload station (0-based) or null. */
 static void add_station(cJSON *obj, int station_plus_1)
 {
@@ -251,7 +262,7 @@ static cJSON *aircraft_payload(const sl_app *app)
         cJSON_AddStringToObject(h, "name", l->holds[i].name);
         add_kg_or_null(h, "max_kg", l->holds[i].max_kg);
         add_station(h, l->holds[i].station);
-        add_kg_or_null(h, "rate_kg_min", l->holds[i].rate_kg_min);
+        add_number_or_null(h, "rate_kg_min", l->holds[i].rate_kg_min);
         if (l->holds[i].door > 0) {
             cJSON_AddStringToObject(h, "door",
                                     l->doors[l->holds[i].door - 1].name);
@@ -268,8 +279,8 @@ static cJSON *aircraft_payload(const sl_app *app)
                                                ? "pax"
                                                : "cargo");
         cJSON_AddBoolToObject(d, "default", l->doors[i].default_used);
-        add_kg_or_null(d, "boarding_rate", l->doors[i].board_rate);
-        add_kg_or_null(d, "deboarding_rate", l->doors[i].deboard_rate);
+        add_number_or_null(d, "boarding_rate", l->doors[i].board_rate);
+        add_number_or_null(d, "deboarding_rate", l->doors[i].deboard_rate);
         cJSON_AddItemToArray(list, d);
     }
     cJSON_AddBoolToObject(caps, "doors_controlled",
@@ -777,6 +788,7 @@ static void setup_aircraft(sl_app *app)
     sl_load current;
     sl_turn_options topt;
     int parked;
+    int empty;
     int i;
 
     memset(&app->aircraft, 0, sizeof(app->aircraft));
@@ -820,7 +832,9 @@ static void setup_aircraft(sl_app *app)
         current.fuel_kg[i] = fuel[i];
     }
     parked = app->phase.on_ground && !app->phase.engines_running;
-    if (parked && app->cfg.empty_payload_on_load) {
+    empty = parked && app->cfg.empty_payload_on_load && !app->keep_load;
+    app->keep_load = 0;
+    if (empty) {
         if (payload > 0.0) {
             SL_INFO("removing %.0f kg payload, aircraft starts empty",
                     payload);
@@ -836,7 +850,7 @@ static void setup_aircraft(sl_app *app)
     app->turn.engine.pax_weight_kg = default_pax_weight(app);
     app->turn.engine.bag_weight_kg = default_bag_weight(app);
     sl_turn_reset(&app->turn, &current, &app->phase);
-    if (parked && app->cfg.empty_payload_on_load) {
+    if (empty) {
         /* Otherwise the aircraft keeps what it has (and in flight a ToLiss
          * must not get its weights set again). */
         write_load(app);
@@ -1156,8 +1170,11 @@ static int parse_loadsheet(const sl_app *app, const cJSON *p,
     s->seed = (unsigned long long)time(NULL);
     {
         double seed = -1.0;
-        if (opt_number(p, "seed", 0, 4294967295.0, &seed, err, err_size)
-            != 0) {
+        if (opt_number(p, "seed", 0, 999999, &seed, err, err_size) != 0) {
+            return -1;
+        }
+        if (seed != floor(seed)) {
+            snprintf(err, err_size, "'seed' must be a whole number");
             return -1;
         }
         if (seed >= 0.0) {
@@ -1336,10 +1353,10 @@ static void handle_set_adapter(sl_app *app, int client_id,
                    "'adapter' must be auto, generic or toliss");
         return;
     }
-    if (st == SL_STATE_LOADING || st == SL_STATE_PAUSED
-        || st == SL_STATE_UNLOADING) {
+    if (st != SL_STATE_IDLE) {
+        /* setting the aircraft up again resets the turnaround */
         send_error(app, client_id, req_id, "invalid_state",
-                   "Not while loading or unloading");
+                   "Only without a loadsheet (state IDLE)");
         return;
     }
     snprintf(app->adapter_override, sizeof(app->adapter_override), "%s",
@@ -1347,6 +1364,7 @@ static void handle_set_adapter(sl_app *app, int client_id,
                                                      : name->valuestring);
     SL_INFO("adapter override: %s", name->valuestring);
     send_ack(app, client_id, req_id, "set_adapter");
+    app->keep_load = 1; /* another adapter, same load */
     sl_app_aircraft_changed(app);
 }
 
@@ -1954,9 +1972,11 @@ int sl_app_export_profile(sl_app *app, char *path_out, size_t size)
                              app->adapter->name, dir, path_out, size);
 }
 
-void sl_app_aircraft_loaded(sl_app *app)
+void sl_app_aircraft_loaded(sl_app *app, int new_aircraft)
 {
-    app->adapter_override[0] = '\0'; /* for this aircraft only */
+    if (new_aircraft) {
+        app->adapter_override[0] = '\0'; /* for this aircraft only */
+    }
     app->setup_in = SL_APP_SETTLE_S;
 }
 

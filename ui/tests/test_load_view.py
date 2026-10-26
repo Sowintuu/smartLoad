@@ -332,3 +332,22 @@ def test_probe_and_export(qapp, devhost, tmp_settings):
     assert profile["schema_version"] == 1
     assert profile["match"]["acf_file"] == "^mock\\.acf$"
     window.close()
+
+
+@requires_devhost
+def test_update_loadsheet_does_not_resume(qapp, devhost, tmp_settings):
+    window = make_window(devhost.port, detail_level="standard")
+    view = window.view
+    view.pax_spin.setValue(100)
+    view.fuel_spin.set_kg(5000)
+    set_factor(view, 1)
+    view.start_button.click()
+    assert wait_until(lambda: view.state.get("state") == "LOADING")
+    view.pause_button.click()
+    assert wait_until(lambda: view.state.get("state") == "PAUSED")
+    view.pax_spin.setValue(120)
+    view.start_button.click()  # "Update loadsheet"
+    assert wait_until(lambda: view.state["loadsheet"]["pax"] == 120)
+    wait_until(lambda: False, 0.5)
+    assert view.state.get("state") == "PAUSED"
+    window.close()

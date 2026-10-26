@@ -110,10 +110,10 @@ void sl_engine_set_target(sl_engine *e, const sl_load *target,
 
 /* Starts the ops in mask (SL_OP_BIT), others become idle. */
 void sl_engine_start(sl_engine *e, int mask);
-/* Stops everything, keeping the current load. */
-/* Starts more operations (mask) while others run; running ones stay. */
+/* Starts operations (mask) that have not run yet while others run. */
 void sl_engine_add(sl_engine *e, int mask);
 
+/* Stops everything, keeping the current load. */
 void sl_engine_stop(sl_engine *e);
 void sl_engine_set_paused(sl_engine *e, int paused);
 

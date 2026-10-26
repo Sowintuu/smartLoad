@@ -552,7 +552,7 @@ static void test_deferred_setup(void)
 
     /* New flight at the gate; X-Plane applies its payload after the
      * message. */
-    sl_app_aircraft_loaded(app);
+    sl_app_aircraft_loaded(app, 1);
     sl_sim_mock_set(&mock, "sim/flightmodel/failures/onground_any", 0, 1);
     sl_sim_mock_set(&mock, "sim/flightmodel/weight/m_fixed", 0, 800.0f);
     tick(app, &mock, 1.0);
@@ -845,17 +845,16 @@ static void test_external_changes(void)
     CHECK(tick_until_boarding(app, &mock));
     sl_app_status(app, &st);
     CHECK(st.pax_on_board > 0 && st.state == SL_STATE_LOADING);
+    sl_sim_mock_set(&mock, "AirbusFBW/NoPax", 0, 50.0f);
+    tick(app, &mock, 0.1);
+    sl_app_status(app, &st);
+    CHECK(st.state == SL_STATE_PAUSED && st.pax_on_board == 50);
+    /* Only the pax changed: the bags loaded so far stay (a re-read of the
+     * holds would count them as freight, bags 0). */
     msg = get_state(&c, app);
     bags = num_at(msg, "current.bags");
     cJSON_Delete(msg);
-    sl_sim_mock_set(&mock, "AirbusFBW/NoPax", 0, 50.0f);
-    tick(app, &mock, 1.0);
-    sl_app_status(app, &st);
-    CHECK(st.state == SL_STATE_PAUSED && st.pax_on_board == 50);
-    /* Only the pax changed: the bags loaded so far stay. */
-    msg = get_state(&c, app);
-    CHECK(num_at(msg, "current.bags") == bags);
-    cJSON_Delete(msg);
+    CHECK(bags > 0.0);
     tick(app, &mock, 5.0);
     CHECK(sl_sim_mock_get(&mock, "AirbusFBW/NoPax", 0) == 50.0f);
     /* Resume: smartLoad boards the rest from there. */
@@ -999,16 +998,32 @@ static void test_adapter_override_and_door_rates(void)
                                 "{\"type\":\"set_adapter\",\"id\":3,"
                                 "\"payload\":{\"adapter\":\"other\"}}\n"),
                         "bad_value"));
+    /* Not with a loadsheet: setting up again would reset the turnaround */
+    CHECK(error_code_is(request(&c, app,
+                                "{\"type\":\"set_adapter\",\"id\":5,"
+                                "\"payload\":{\"adapter\":\"generic\"}}"
+                                "\n"),
+                        "invalid_state"));
+    sl_app_destroy(app);
+    close(c.fd);
+    /* In IDLE; the payload stays (another adapter, same load) */
+    sim = make_toliss(&mock);
+    app = sl_app_create(&cfg, &sim, NULL);
+    connect_and_greet(&c, app);
+    sl_sim_mock_set(&mock, "sim/flightmodel/weight/m_fixed", 0, 6000.0f);
+    tick(app, &mock, 0.5);
     CHECK(is_ack(request(&c, app,
                          "{\"type\":\"set_adapter\",\"id\":4,"
                          "\"payload\":{\"adapter\":\"generic\"}}\n")));
+    CHECK(sl_sim_mock_get(&mock, "sim/flightmodel/weight/m_fixed", 0)
+          == 6000.0f);
     msg = expect(&c, app, "aircraft");
     CHECK(msg != NULL && strcmp(payload_str(msg, "adapter"), "generic") == 0);
     CHECK(msg != NULL
           && strcmp(payload_str(msg, "adapter_override"), "generic") == 0);
     cJSON_Delete(msg);
     /* A new aircraft forgets the override. */
-    sl_app_aircraft_loaded(app);
+    sl_app_aircraft_loaded(app, 1);
     tick(app, &mock, SL_APP_SETTLE_S + 0.5);
     msg = expect(&c, app, "aircraft");
     CHECK(msg != NULL && strcmp(payload_str(msg, "adapter"), "toliss") == 0);

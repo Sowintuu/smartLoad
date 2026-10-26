@@ -46,7 +46,8 @@ void sl_app_aircraft_changed(sl_app *app);
  * applied the payload and fuel of the flight.
  */
 #define SL_APP_SETTLE_S 3.0
-void sl_app_aircraft_loaded(sl_app *app);
+/* new_aircraft: another aircraft (PLANE_LOADED), not only a new flight. */
+void sl_app_aircraft_loaded(sl_app *app, int new_aircraft);
 
 /*
  * Dataref probe of the active adapter: logged, and returned as JSON
