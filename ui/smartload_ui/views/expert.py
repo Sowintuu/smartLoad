@@ -1,5 +1,6 @@
-"""Expert level: passengers per zone, freight per hold, doors, single
-operations, seed, adapter override, raw phase inputs."""
+"""Expert level: the "Cabin & doors" tab (distribution, passengers per
+zone, freight per hold, doors) and the ops box for the Load tab (single
+operations, seed)."""
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -10,9 +11,6 @@ from PySide6.QtWidgets import (
 from smartload_ui import display
 from smartload_ui.views.load import STARTABLE, MassSpinBox
 
-# (label, protocol value)
-ADAPTERS = (("Automatic", "auto"), ("Generic", "generic"),
-            ("ToLiss", "toliss"))
 # (button text, operation)
 SINGLE_OPS = (("Start boarding", "pax"), ("Start cargo", "cargo"),
               ("Start fuelling", "fuel"))
@@ -60,8 +58,7 @@ class ExpertView(QWidget):
     loadsheet when the Expert level is active."""
 
     edited = Signal()
-    start_ops = Signal(list)       # ["pax"] etc.
-    adapter_selected = Signal(str)  # auto, generic, toliss
+    start_ops = Signal(list)  # ["pax"] etc.
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
@@ -78,7 +75,8 @@ class ExpertView(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
-        self.ops_box = QGroupBox("Loading (Expert)")
+        # Shown in the Load tab (the main window places it there).
+        self.ops_box = QGroupBox("Expert")
         ops = QGridLayout(self.ops_box)
         row = QHBoxLayout()
         self.op_buttons = {}
@@ -96,21 +94,7 @@ class ExpertView(QWidget):
         self.seed.valueChanged.connect(self._user_edit)
         ops.addWidget(QLabel("Random seed"), 1, 0)
         ops.addWidget(self.seed, 1, 1)
-        self.adapter = QComboBox()
-        for text, value in ADAPTERS:
-            self.adapter.addItem(text, value)
-        self.adapter.setToolTip("For this aircraft until another one loads")
-        self.adapter.currentIndexChanged.connect(self._on_adapter)
-        ops.addWidget(QLabel("Adapter"), 2, 0)
-        ops.addWidget(self.adapter, 2, 1)
-        self.fuel_label = QLabel("-")
-        ops.addWidget(QLabel("Fuel on board"), 3, 0)
-        ops.addWidget(self.fuel_label, 3, 1)
-        self.phase_label = QLabel("-")
-        self.phase_label.setWordWrap(True)
-        ops.addWidget(self.phase_label, 4, 0, 1, 2)
         ops.setColumnStretch(1, 1)
-        layout.addWidget(self.ops_box)
 
         self.cabin_box = QGroupBox("Cabin")
         cabin = QVBoxLayout(self.cabin_box)
@@ -155,11 +139,6 @@ class ExpertView(QWidget):
         self._clear(self.door_grid)
         self.zone_spins, self.zone_labels, self.hold_spins = [], [], []
         self.door_checks, self.door_labels, self.door_rates = {}, {}, {}
-        index = self.adapter.findData(aircraft.get("adapter_override")
-                                      or "auto")
-        self.adapter.blockSignals(True)
-        self.adapter.setCurrentIndex(max(index, 0))
-        self.adapter.blockSignals(False)
         for row, zone in enumerate(aircraft.get("zones") or []):
             spin = QSpinBox()
             spin.setRange(0, zone.get("seats") or 999)
@@ -289,12 +268,6 @@ class ExpertView(QWidget):
             label = self.door_labels.get(door.get("name"))
             if label is not None:
                 label.setText(door_text(door))
-        current_kg = (state.get("current") or {}).get("fuel_kg")
-        self.fuel_label.setText(
-            fuel_text(current_kg, self.aircraft.get("fuel_density_kg_l"),
-                      self.settings.units)
-            if current_kg is not None else "-")
-        self.phase_label.setText(phase_text(state.get("phase")))
         # the plugin adds operations while loading; paused or unloading
         # it cannot
         can_start = state.get("state") in STARTABLE + ("LOADING",)
@@ -305,9 +278,6 @@ class ExpertView(QWidget):
             button.setEnabled(bool(state) and can_start
                               and (status == "idle"
                                    or (status == "done" and not loading)))
-        # another adapter sets the aircraft up again: only without a
-        # loadsheet
-        self.adapter.setEnabled(state.get("state") == "IDLE")
 
     # ---- internals --------------------------------------------------------
 
@@ -317,10 +287,6 @@ class ExpertView(QWidget):
             item = grid.takeAt(0)
             if item.widget() is not None:
                 item.widget().deleteLater()
-
-    def _on_adapter(self, *_):
-        if not self._quiet:
-            self.adapter_selected.emit(self.adapter.currentData())
 
     def _user_edit(self, *_):
         if not self._quiet:

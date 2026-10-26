@@ -1,12 +1,22 @@
-"""Standard level options: plugin loading options and UI options."""
+"""Options window content: settings that do not change every flight.
+
+Tabs: Loading and Ground services (plugin options, set_options), Window
+(UI settings), Diagnostics (adapter override, raw inputs, probe, export).
+"""
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox,
-    QHBoxLayout, QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout,
+    QGroupBox, QHBoxLayout, QLabel, QPushButton, QRadioButton, QSpinBox,
+    QTabWidget, QVBoxLayout, QWidget,
 )
 
 from smartload_ui import display
+from smartload_ui.views.expert import phase_text
+
+# (label, protocol value)
+ADAPTERS = (("Automatic", "auto"), ("Generic", "generic"),
+            ("ToLiss", "toliss"))
 
 SEQUENCES = (("Realistic (fuel and cargo first)", "realistic"),
              ("Everything at once", "parallel"))
@@ -17,6 +27,9 @@ class OptionsView(QWidget):
 
     log_message = Signal(str, str)
     ui_options_changed = Signal()
+    adapter_selected = Signal(str)  # auto, generic, toliss
+    units_selected = Signal(str)
+    on_top_toggled = Signal(bool)
 
     def __init__(self, connection, settings, parent=None):
         super().__init__(parent)
@@ -24,6 +37,8 @@ class OptionsView(QWidget):
         self.settings = settings
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        self.tabs = QTabWidget()
+        layout.addWidget(self.tabs)
 
         box = QGroupBox("Loading options")
         form = QFormLayout(box)
@@ -87,7 +102,7 @@ class OptionsView(QWidget):
         form.addRow("Std. passenger weight", self.pax_weight)
         form.addRow("Std. bag weight", self.bag_weight)
         form.addRow("Bags per passenger", self.bags_per_pax)
-        layout.addWidget(box)
+        self.tabs.addTab(_page(box), "Loading")
 
         # widget -> (signal, option key, getter); key None = top level
         self.bindings = (
@@ -147,7 +162,7 @@ class OptionsView(QWidget):
         self.deboard_delay.valueChanged.connect(
             lambda v: self._send({"auto": {"deboard_delay_s": v}}))
         auto_form.addRow("Deboarding starts after", self.deboard_delay)
-        layout.addWidget(auto_box)
+        self.tabs.addTab(_page(auto_box), "Ground services")
 
         ui_box = QGroupBox("Window options")
         ui_form = QFormLayout(ui_box)
@@ -169,10 +184,46 @@ class OptionsView(QWidget):
             box_widget.toggled.connect(
                 lambda on, a=attr: self._set_ui_option(a, on))
             ui_form.addRow(box_widget)
-        layout.addWidget(ui_box)
+        units_row = QHBoxLayout()
+        self.unit_buttons = {}
+        group = QButtonGroup(self)
+        for units in display.UNITS:
+            button = QRadioButton(units)
+            button.setChecked(units == settings.units)
+            button.toggled.connect(
+                lambda on, u=units: on and self.units_selected.emit(u))
+            group.addButton(button)
+            units_row.addWidget(button)
+            self.unit_buttons[units] = button
+        units_row.addStretch(1)
+        ui_form.addRow("Units", units_row)
+        self.on_top = QCheckBox("Always on top")
+        self.on_top.setChecked(settings.always_on_top)
+        self.on_top.setToolTip("Has no effect under Wayland (KDE: use "
+                               "\"Keep Above Others\" of the window menu)")
+        self.on_top.toggled.connect(self.on_top_toggled)
+        ui_form.addRow(self.on_top)
+        self.tabs.addTab(_page(ui_box), "Window")
 
         diag_box = QGroupBox("Diagnostics")
-        diag_row = QHBoxLayout(diag_box)
+        diag = QVBoxLayout(diag_box)
+        adapter_row = QHBoxLayout()
+        self.adapter = QComboBox()
+        for text, value in ADAPTERS:
+            self.adapter.addItem(text, value)
+        self.adapter.setToolTip(
+            "For this aircraft until another one loads; only without a "
+            "loadsheet")
+        self.adapter.currentIndexChanged.connect(self._on_adapter)
+        adapter_row.addWidget(QLabel("Adapter"))
+        adapter_row.addWidget(self.adapter, 1)
+        diag.addLayout(adapter_row)
+        self.phase_label = QLabel("-")
+        self.phase_label.setWordWrap(True)
+        self.phase_label.setToolTip("What smartLoad reads from the aircraft")
+        diag.addWidget(self.phase_label)
+        diag_row = QHBoxLayout()
+        diag.addLayout(diag_row)
         self.probe_button = QPushButton("Run dataref probe")
         self.probe_button.setToolTip(
             "Check every dataref and command smartLoad uses for this "
@@ -185,8 +236,32 @@ class OptionsView(QWidget):
         self.export_button.clicked.connect(self._export)
         diag_row.addWidget(self.probe_button)
         diag_row.addWidget(self.export_button)
-        layout.addWidget(diag_box)
+        self.tabs.addTab(_page(diag_box), "Diagnostics")
         self.setEnabled(False)
+
+    def set_aircraft(self, aircraft):
+        index = self.adapter.findData(aircraft.get("adapter_override")
+                                      or "auto")
+        self.adapter.blockSignals(True)
+        self.adapter.setCurrentIndex(max(index, 0))
+        self.adapter.blockSignals(False)
+
+    def update_state(self, state):
+        self.phase_label.setText("Raw inputs: "
+                                 + phase_text(state.get("phase")))
+        # Another adapter sets the aircraft up again: only without a
+        # loadsheet.
+        self.adapter.setEnabled(state.get("state") == "IDLE")
+
+    def set_units(self, units):
+        button = self.unit_buttons.get(units)
+        if button is not None and not button.isChecked():
+            button.blockSignals(True)
+            button.setChecked(True)
+            button.blockSignals(False)
+
+    def _on_adapter(self, *_):
+        self.adapter_selected.emit(self.adapter.currentData())
 
     def _probe(self):
         def on_reply(message):
@@ -260,3 +335,12 @@ class OptionsView(QWidget):
     def _set_ui_option(self, attr, value):
         setattr(self.settings, attr, value)
         self.ui_options_changed.emit()
+
+
+def _page(box):
+    """A tab page with the group box at the top."""
+    page = QWidget()
+    layout = QVBoxLayout(page)
+    layout.addWidget(box)
+    layout.addStretch(1)
+    return page

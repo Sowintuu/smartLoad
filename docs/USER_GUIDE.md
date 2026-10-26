@@ -60,26 +60,37 @@ You can always use the buttons **Remove chocks / Place chocks** and
 **Disconnect GPU / Connect GPU**, the X-Plane menu **Plugins → smartLoad**,
 or the commands `smartLoad/…` (bindable in X-Plane's keyboard settings).
 
-## Detail levels (View menu)
+## The window
 
-- **Simple**: SimBrief, passengers, cargo, block fuel, controls, progress,
-  chocks and GPU.
-- **Standard**: adds passenger and bag weights, bags, taxi and trip fuel,
-  the weights table (ZFW / TOW / LAW: plan, target, actual, max – red when
-  above a limit), CG (% MAC, ToLiss), tanks and holds, and all options.
-- **Expert**: adds
-  - **Loading**: start boarding, cargo or fuelling on their own (also
-    while something else runs), a random seed for reproducible runs, the
-    adapter (Automatic / Generic / ToLiss) for this aircraft, fuel in kg
-    and litres, the raw inputs smartLoad sees (on ground, ground speed,
-    engines, parking brake, beacon).
-  - **Cabin**: distribution of the passengers (even, front first, rear
-    first, random, manual per zone).
-  - **Freight per hold**: set the freight of each hold yourself; each hold
-    shows whether it has its own loader (bulk/ULD) or shares one.
-  - **Doors**: which passenger doors to use (A340: L1 + L2 by default),
-    a boarding rate per door for this flight, and the live state of every
-    door.
+At the top: connection and aircraft. Below that, tabs, and the event log
+at the bottom (drag the border to give it more or less room).
+
+- **Load**: SimBrief, the loadsheet form, the controls, chocks and GPU,
+  and the progress.
+- **Weights**: ZFW / TOW / LAW (plan, target, actual, max – red when above
+  a limit), CG (% MAC, ToLiss), fuel in kg and litres, tanks and holds.
+- **Cabin & doors**: distribution of the passengers (even, front first,
+  rear first, random, manual per zone), freight per hold (each hold shows
+  whether it has its own bulk/ULD loader), which passenger doors to use and
+  their boarding rate, and the live state of every door.
+
+**View → Detail level** decides how much you see: *Simple* only the Load
+tab with passengers, cargo and block fuel; *Standard* adds passenger and
+bag weights, bags, taxi and trip fuel and the Weights tab; *Expert* adds
+the Cabin & doors tab and, in the Load tab, buttons to start boarding,
+cargo or fuelling on their own and a random seed for reproducible runs.
+
+**Settings → Options…** (Ctrl+,) holds what you set once:
+- *Loading*: sequence, fuelling with passengers on board, unloading the
+  holds while passengers deboard, latest boarding start, fuel flow and the
+  other loading rules, standard weights.
+- *Ground services*: each automatic chocks/GPU/deboarding rule.
+- *Window*: SimBrief weights, bag split, automatic loadsheet, units,
+  always on top (no effect under Wayland – use your window manager's
+  "keep above").
+- *Diagnostics*: the adapter for this aircraft, the raw inputs smartLoad
+  reads (on ground, ground speed, engines, parking brake, beacon), the
+  dataref probe and the profile export.
 
 ## Doors (ToLiss and profiles with doors)
 
@@ -106,14 +117,15 @@ names and fuelling sequence, payload stations. smartLoad looks for
 `Resources/plugins/smartLoad/profiles/`. Format: [SPEC.md](SPEC.md),
 section 10.
 
-**Options → Diagnostics → Export aircraft profile** writes a starting
+**Settings → Options → Diagnostics → Export aircraft profile** writes a starting
 profile with everything smartLoad read from the sim to
 `smartLoad/exports/`. Complete it (limits, seats) and copy it to
 `profiles/` or into the aircraft folder as `smartLoad.json`.
 
 ## Troubleshooting
 
-- **Run dataref probe** (Options → Diagnostics, or the X-Plane menu)
+- **Run dataref probe** (Settings → Options → Diagnostics, or the X-Plane
+  menu)
   checks every dataref and command smartLoad uses for the aircraft; the
   window lists the missing ones, `smartLoad.log` has the details.
 - Log files: `Resources/plugins/smartLoad/smartLoad.log`, and X-Plane's

@@ -96,12 +96,14 @@ def test_expert_extras(qapp, devhost, tmp_settings):
     view = window.view
     assert wait_until(lambda: len(expert.zone_spins) == 2
                       and view.state.get("state") == "IDLE")
-    assert expert.phase_label.text().startswith("on ground yes")
-    assert expert.fuel_label.text().startswith("3,000 kg = 3,750 l")
+    options = window.options_view
+    assert options.phase_label.text().startswith("Raw inputs: on ground yes")
+    assert window.details.fuel_label.text().startswith(
+        "Fuel on board: 3,000 kg = 3,750 l")
 
     # Adapter override (IDLE only)
-    assert expert.adapter.isEnabled()
-    expert.adapter.setCurrentIndex(expert.adapter.findData("generic"))
+    assert options.adapter.isEnabled()
+    options.adapter.setCurrentIndex(options.adapter.findData("generic"))
     assert wait_until(lambda: window.aircraft.get("adapter_override")
                       == "generic")
     assert "Adapter: generic" in window.log_view.toPlainText()
@@ -125,8 +127,8 @@ def test_expert_extras(qapp, devhost, tmp_settings):
     # Boarding added while fuelling runs
     expert.op_buttons["pax"].click()
     assert wait_until(lambda: view.state["ops"]["pax"]["status"] != "idle")
-    assert not expert.adapter.isEnabled()  # not while loading
+    assert not options.adapter.isEnabled()  # not while loading
     window.view._command("abort")
     assert wait_until(lambda: view.state.get("state") == "PLANNED")
-    assert not expert.adapter.isEnabled()  # only without a loadsheet
+    assert not options.adapter.isEnabled()  # only without a loadsheet
     window.close()

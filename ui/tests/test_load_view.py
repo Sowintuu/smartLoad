@@ -358,9 +358,45 @@ def test_always_on_top_keeps_window_visible(qapp, tmp_settings):
     window = MainWindow(Settings(port=1))
     window.show()
     assert wait_until(window.isVisible)
-    window.on_top_action.setChecked(True)
+    window.options_view.on_top.setChecked(True)
     assert window.isVisible()
     assert window.windowFlags() & Qt.WindowStaysOnTopHint
-    window.on_top_action.setChecked(False)
+    window.options_view.on_top.setChecked(False)
     assert window.isVisible()
+    window.close()
+
+
+def test_tabs_and_options_window(qapp, tmp_settings):
+    window = MainWindow(Settings(port=1, detail_level="simple"))
+    window.show()
+    tabs = window.tabs
+    assert [tabs.tabText(i) for i in range(tabs.count())] == [
+        "Load", "Weights", "Cabin && doors"]
+    assert tabs.isTabVisible(0) and not tabs.isTabVisible(1)
+    assert not tabs.isTabVisible(2)
+    window.set_detail_level("standard")
+    assert tabs.isTabVisible(1) and not tabs.isTabVisible(2)
+    assert not window.expert.ops_box.isVisibleTo(window)
+    window.set_detail_level("expert")
+    assert tabs.isTabVisible(2)
+    assert window.expert.ops_box.isVisibleTo(window)
+
+    window.show_options()
+    options = window.options_view
+    assert window.options_dialog.isVisible()
+    assert [options.tabs.tabText(i) for i in range(options.tabs.count())] \
+        == ["Loading", "Ground services", "Window", "Diagnostics"]
+    options.unit_buttons["lbs"].setChecked(True)
+    assert window.settings.units == "lbs"
+    window.options_dialog.close()
+    window.close()
+
+
+def test_plan_shown_before_sending(qapp, tmp_settings):
+    window = MainWindow(Settings(port=1, detail_level="standard"))
+    view = window.view
+    view.sheet_info = {"plan": {"zfw_kg": 51323, "tow_kg": 56628}}
+    view._show_flight()  # as after a SimBrief fetch
+    plan_cell = window.details.weight_cells["zfw_kg"][0]
+    assert plan_cell.text() == "51,323"
     window.close()

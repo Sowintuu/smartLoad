@@ -1126,6 +1126,20 @@ be added without changing the version; clients must ignore unknown fields.
 The user selects the level in the menu; it can be changed at any time without
 losing data.
 
+**Layout (O-9, 2026-10-26):** header (connection, aircraft line), tabs
+**Load** (SimBrief, loadsheet, controls, Expert box, ground services,
+progress), **Weights** (weights table with Plan/Target/Actual/Max, CG,
+fuel in kg and litres, tanks, holds) and **Cabin & doors** (distribution,
+pax per zone, freight per hold, doors), and the event log below (border
+movable). Simple shows only the Load tab, Standard adds Weights, Expert adds
+Cabin & doors and the Expert box (single operations, seed) in the Load tab.
+Settings that do not change every flight are in the **Options window**
+(Settings → Options…, Ctrl+,) with the tabs Loading, Ground services,
+Window (SimBrief weights, bag split, loadsheet, units, always on top) and
+Diagnostics (adapter override, raw inputs, probe, export). The Plan column
+shows a fetched SimBrief plan right away. The lists below say which level
+shows a function; where it sits follows this layout.
+
 **Simple**
 - SimBrief Pilot ID + **Fetch**.
 - Passengers, cargo (kg), block fuel (kg).
@@ -1403,5 +1417,5 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | O-6 | Start of UI from plugin | Launching the Python UI from the X-Plane menu (nice to have). |
 | O-7 | UI packaging | pip install for v1; standalone executables later. |
 | O-8 | Generic datarefs | All names in 8.1 and 9.3 (incl. `acf_tank_X`, `ENGN_running`) to be verified in T1. |
-| O-9 | UI layout (user feedback 2026-10-26, to do later) | The window, especially the Expert level, is not intuitive. Plan: everything that does not change every flight (loading options, ground service rules, standard weights, window options, adapter override, diagnostics, …) moves to a separate **Options window**; the per-flight settings (loadsheet, cabin/holds/doors, controls, progress, ground services) get a **tabbed** layout instead of one long scrolling page. Also: the weights table's Plan column should show a fetched SimBrief plan right away (today only after the loadsheet was sent). |
+| O-9 | UI layout | Done 2026-10-26: tabs + Options window (12.2). |
 | O-10 | Always on top under Wayland (v1.1) | KWin ignores Qt's stay-on-top hint for Wayland windows (tested 2026-10-26, KDE Plasma): the option has no effect there. Workarounds today: KDE "Keep Above Others" (Alt+F3) / window rule, or `QT_QPA_PLATFORM=xcb`. Works on X11, Windows, macOS (to verify). |

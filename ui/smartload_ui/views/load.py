@@ -67,6 +67,7 @@ class LoadView(QWidget):
 
     log_message = Signal(str, str)  # text, level
     show_loadsheet = Signal()
+    plan_changed = Signal(dict)  # plan of the form's flight (SimBrief)
 
     def __init__(self, connection, settings, parent=None):
         super().__init__(parent)
@@ -183,6 +184,10 @@ class LoadView(QWidget):
         controls.addLayout(speed, 2, 0, 1, 2)
         controls.addWidget(self.loadsheet_button, 2, 2)
         layout.addLayout(controls)
+        # Expert box (single operations, seed), see set_expert_box()
+        self.expert_slot = QVBoxLayout()
+        self.expert_slot.setContentsMargins(0, 0, 0, 0)
+        layout.addLayout(self.expert_slot)
 
         ground_box = QGroupBox("Ground services")
         grid = QGridLayout(ground_box)
@@ -244,6 +249,10 @@ class LoadView(QWidget):
                      self.trip_spin):
             spin.set_units(units)
         self.update_state(self.state)
+
+    def set_expert_box(self, box):
+        """Shows the Expert box below the controls."""
+        self.expert_slot.addWidget(box)
 
     def set_detail_level(self, level):
         for widget in self.standard_widgets:
@@ -345,6 +354,7 @@ class LoadView(QWidget):
         self._show_flight()
 
     def _show_flight(self):
+        self.plan_changed.emit(self.sheet_info.get("plan") or {})
         flight = self.sheet_info.get("flight") or {}
         if not flight:
             self.flight_label.setText("No flight plan")

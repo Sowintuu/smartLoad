@@ -1,4 +1,4 @@
-"""Standard level details: weights against limits, tanks and holds."""
+"""Weights tab: weights against limits, CG, fuel, tanks and holds."""
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
 )
 
 from smartload_ui import display
-from smartload_ui.views.expert import cg_text
+from smartload_ui.views.expert import cg_text, fuel_text
 
 # (row title, weights key, limit key, plan key)
 WEIGHT_ROWS = (
@@ -24,6 +24,8 @@ class DetailsView(QWidget):
         self.settings = settings
         self.aircraft = {}
         self.state = {}
+        # plan of the form (SimBrief), shown before the loadsheet is sent
+        self.form_plan = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
@@ -46,6 +48,9 @@ class DetailsView(QWidget):
             self.weight_cells[key] = cells
         self.cg_label = QLabel()
         grid.addWidget(self.cg_label, len(WEIGHT_ROWS) + 1, 0, 1,
+                       len(COLUMNS))
+        self.fuel_label = QLabel("-")
+        grid.addWidget(self.fuel_label, len(WEIGHT_ROWS) + 2, 0, 1,
                        len(COLUMNS))
         grid.setColumnStretch(0, 1)
         layout.addWidget(box)
@@ -70,6 +75,10 @@ class DetailsView(QWidget):
             self.hold_grid, [h.get("name", "?") for h in
                              aircraft.get("holds") or []])
         self.update_state(self.state)
+
+    def set_form_plan(self, plan):
+        self.form_plan = plan or {}
+        self._update_weights(self.state)
 
     def update_state(self, state):
         self.state = state
@@ -102,7 +111,7 @@ class DetailsView(QWidget):
     def _update_weights(self, state):
         units = self.settings.units
         sheet = state.get("loadsheet") or {}
-        plan = sheet.get("plan") or {}
+        plan = self.form_plan or sheet.get("plan") or {}
         target = state.get("target_weights") or {}
         actual = state.get("weights") or {}
         limits = state.get("limits") or {}
@@ -110,6 +119,11 @@ class DetailsView(QWidget):
         self.weights_box.setTitle(f"Weights ({units})")
         self.cg_label.setText(cg_text(state))
         self.cg_label.setVisible(bool(self.cg_label.text()))
+        fuel_kg = (state.get("current") or {}).get("fuel_kg")
+        self.fuel_label.setText(
+            "Fuel on board: " + fuel_text(
+                fuel_kg, self.aircraft.get("fuel_density_kg_l"), units)
+            if fuel_kg is not None else "")
 
         def fmt(value):
             return f"{display.kg_to_unit(value, units):,.0f}" if value else "-"
@@ -152,8 +166,8 @@ class DetailsView(QWidget):
             tgt = holds_tgt[i] if i < len(holds_tgt) else {}
             cur_kg = cur.get("cargo_kg", 0.0) + cur.get("bags", 0) * bag_kg
             tgt_kg = tgt.get("cargo_kg", 0.0) + tgt.get("bags", 0) * bag_kg
-            bar.setValue(round(100 * cur_kg / tgt_kg) if tgt_kg else
-                         (100 if cur_kg == 0 and state else 0))
+            # nothing planned and nothing in it: empty bar, not "100 %"
+            bar.setValue(round(100 * cur_kg / tgt_kg) if tgt_kg else 0)
             amount.setText(f"{cur.get('bags', 0)}/{tgt.get('bags', 0)} bags, "
                            f"{display.format_mass(cur_kg, units)}")
             bar.setToolTip(f"Target {display.format_mass(tgt_kg, units)}")
