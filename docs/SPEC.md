@@ -237,7 +237,9 @@ Profiles can also be placed in the aircraft folder as
 ### 5.4 Menu and commands
 
 Menu **Plugins → smartLoad** (M3): one item per command below (the menu
-shows key bindings), a separator, **Reload aircraft**, **Run dataref
+shows key bindings), a separator, **Reset smartLoad (read aircraft and
+profile again)** – resets the turnaround and sets the aircraft up as at a
+flight start (empties it when parked); X-Plane itself is not reloaded –, **Run dataref
 probe (smartLoad.log)** and **Export aircraft profile** (9.4, M4). Later:
 - Start control window (launches the UI if a path is configured, O-6)
 
@@ -1396,3 +1398,4 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | O-7 | UI packaging | pip install for v1; standalone executables later. |
 | O-8 | Generic datarefs | All names in 8.1 and 9.3 (incl. `acf_tank_X`, `ENGN_running`) to be verified in T1. |
 | O-9 | UI layout (user feedback 2026-10-26, to do later) | The window, especially the Expert level, is not intuitive. Plan: everything that does not change every flight (loading options, ground service rules, standard weights, window options, adapter override, diagnostics, …) moves to a separate **Options window**; the per-flight settings (loadsheet, cabin/holds/doors, controls, progress, ground services) get a **tabbed** layout instead of one long scrolling page. Also: the weights table's Plan column should show a fetched SimBrief plan right away (today only after the loadsheet was sent). |
+| O-10 | Always on top under Wayland (v1.1) | KWin ignores Qt's stay-on-top hint for Wayland windows (tested 2026-10-26, KDE Plasma): the option has no effect there. Workarounds today: KDE "Keep Above Others" (Alt+F3) / window rule, or `QT_QPA_PLATFORM=xcb`. Works on X11, Windows, macOS (to verify). |

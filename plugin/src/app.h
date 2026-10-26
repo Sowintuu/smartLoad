@@ -36,7 +36,7 @@ void sl_app_destroy(sl_app *app);
 /* Runs one step. dt is the real time in seconds since the last call. */
 void sl_app_tick(sl_app *app, double dt);
 
-/* Sets up the user aircraft again now (menu "Reload aircraft"). */
+/* Sets up the user aircraft again now (menu "Reset smartLoad"). */
 void sl_app_aircraft_changed(sl_app *app);
 
 /*

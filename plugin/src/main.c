@@ -274,7 +274,8 @@ static void create_commands_and_menu(void)
             g_menu, sl_command_description((sl_command)i), g_commands[i]);
     }
     XPLMAppendMenuSeparator(g_menu);
-    XPLMAppendMenuItem(g_menu, "Reload aircraft",
+    XPLMAppendMenuItem(g_menu,
+                       "Reset smartLoad (read aircraft and profile again)",
                        (void *)(intptr_t)MENU_RELOAD_AIRCRAFT, 0);
     XPLMAppendMenuItem(g_menu, "Run dataref probe (smartLoad.log)",
                        (void *)(intptr_t)MENU_PROBE, 0);
