@@ -87,6 +87,11 @@ typedef struct sl_engine {
     double run_time;      /* s since start, without pauses */
     double door_factor;   /* boarding speed in default doors */
     double fuel_extra;    /* overfill of this fuelling, kg */
+    /* Bags: share checked in before boarding, delay of the late bags after
+     * the last passenger, time boarding ended (< 0: not yet). */
+    double bags_checked_in;
+    double late_bags_delay;
+    double pax_done_at;
     double fuel_goal[SL_MAX_TANKS]; /* target fuel + overfill per tank */
     double freight_noise; /* rate factor, renewed every minute */
     double noise_left;

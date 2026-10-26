@@ -313,11 +313,43 @@ static void test_realistic_sequence(void)
     /* 150 pax at 12-18/min with slow start and late pax. */
     CHECK(log.pax_done - log.pax_start > 8 * 60);
     CHECK(log.pax_done - log.pax_start < 20 * 60);
-    /* Up to 85 % of bags before boarding, the rest with the passengers. */
-    CHECK(log.bags_before_boarding <= 102);
-    CHECK(log.cargo_done >= log.pax_done - 300);
+    /* The bags checked in early (all, or 80-97 %) before boarding; late bags
+     * 1-4 min after the last passenger. */
+    CHECK(log.bags_before_boarding <= (int)floor(120 * e.bags_checked_in));
+    if (floor(120 * e.bags_checked_in) < 120) {
+        CHECK(log.cargo_done >= log.pax_done + e.late_bags_delay - 1.0);
+    }
     CHECK(sl_engine_progress(&e, SL_OP_PAX) == 1.0);
     CHECK(sl_engine_eta(&e, SL_OP_PAX) < 0.0);
+}
+
+/* Cargo does not always end with boarding (user feedback). */
+static void test_cargo_end_varies(void)
+{
+    int before = 0;
+    int after = 0;
+    unsigned long long seed;
+
+    for (seed = 1; seed <= 12; seed++) {
+        sl_engine_options opt;
+        sl_engine e;
+        sl_loadsheet sheet;
+        run_log log;
+
+        sl_engine_default_options(&opt);
+        init_engine(&e, &opt, seed);
+        make_sheet(&sheet, 120, 120, 300.0, 0.0);
+        set_sheet(&e, &sheet);
+        sl_engine_start(&e, SL_OPS_ALL);
+        run(&e, 0.5, &log);
+        CHECK(same_load(&e));
+        if (log.cargo_done < log.pax_done - 1.0) {
+            before++;
+        } else if (log.cargo_done > log.pax_done + 50.0) {
+            after++;
+        }
+    }
+    CHECK(before > 0 && after > 0);
 }
 
 static void test_sequence_options(void)
@@ -764,6 +796,7 @@ void test_engine(void)
     test_distribution_modes();
     test_doors();
     test_hold_rates();
+    test_cargo_end_varies();
     test_add_keeps_done();
     test_weights_and_limits();
     test_realistic_sequence();

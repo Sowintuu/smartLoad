@@ -389,8 +389,11 @@ Expert options:
 ### 7.3 Bags and cargo
 
 - **Bags:** `bag_count` (SimBrief) or `bags_per_pax` × pax (default 1.0) ×
-  `bag_weight`. Bags follow the passengers: most bags are loaded before
-  boarding ends, the last ones shortly after the last passenger.
+  `bag_weight`. Bags follow the passengers (changed 2026-10-26 after user
+  feedback – cargo always ended together with boarding): per flight either
+  all bags are checked in early (40 %) or 80–97 % are; the late bags
+  reach the aircraft 1–4 min after the last passenger. So the holds close
+  sometimes before, sometimes a few minutes after boarding.
 - **Freight/cargo:** additional mass in kg.
 - **Holds** (profile): e.g. A319 FWD, AFT, BULK; A346 FWD, AFT, BULK. Each
   hold has max weight, arm (optional), and loading type *bulk* or *ULD*.

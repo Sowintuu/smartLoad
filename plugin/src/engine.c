@@ -13,7 +13,13 @@
 #define FUEL_RAMP_S 30.0     /* pump ramp-up after connecting */
 #define FUEL_TAPER_S 15.0    /* slow down this long before the target */
 #define FUEL_TAPER_MIN 0.3
-#define BAGS_CHECKED_IN 0.85 /* share of bags available before boarding */
+/* Share of the bags checked in before boarding (per flight), and when the
+ * late bags of the last passengers reach the aircraft: then cargo ends
+ * sometimes before, sometimes after boarding. */
+#define ALL_BAGS_EARLY_SHARE 0.4  /* flights without late bags */
+#define BAGS_CHECKED_IN_MIN 0.80
+#define BAGS_CHECKED_IN_MAX 0.97
+#define LATE_BAGS_DELAY_S 60.0, 240.0
 #define NOISE_PERIOD_S 60.0
 #define OVERFILL_SHARE 0.005  /* of the uplift */
 #define OVERFILL_BASE_KG 20.0
@@ -309,6 +315,13 @@ void sl_engine_start(sl_engine *e, int mask)
     e->active = 1;
     e->paused = 0;
     e->run_time = 0.0;
+    e->bags_checked_in =
+        sl_rng_uniform(&e->rng) < ALL_BAGS_EARLY_SHARE
+            ? 1.0
+            : sl_rng_range(&e->rng, BAGS_CHECKED_IN_MIN,
+                           BAGS_CHECKED_IN_MAX);
+    e->late_bags_delay = sl_rng_range(&e->rng, LATE_BAGS_DELAY_S);
+    e->pax_done_at = -1.0;
     if (mask & SL_OP_BIT(SL_OP_FUEL)) {
         draw_overfill(e);
     } else {
@@ -548,20 +561,41 @@ static void run_pax(sl_engine *e, double dt)
     }
 }
 
-/* Bags that may be loaded now: the last ones come with late passengers. */
-static int bags_available(const sl_engine *e)
+/* s until the late bags arrive: 0 = all bags there, < 0 = boarding runs. */
+static double late_bags_wait(const sl_engine *e)
 {
     const sl_op *pax = &e->ops[SL_OP_PAX];
-    int target = sl_load_bags(&e->target, &e->layout);
-    double share = 1.0;
 
-    if (pax->direction > 0
-        && (pax->status == SL_OP_WAITING || pax->status == SL_OP_SETUP
-            || pax->status == SL_OP_RUNNING)) {
-        share = BAGS_CHECKED_IN
-                + (1.0 - BAGS_CHECKED_IN) * sl_engine_progress(e, SL_OP_PAX);
+    if (pax->direction <= 0) {
+        return 0.0;
     }
+    if (pax->status == SL_OP_WAITING || pax->status == SL_OP_SETUP
+        || pax->status == SL_OP_RUNNING) {
+        return -1.0;
+    }
+    if (pax->status == SL_OP_DONE && e->pax_done_at >= 0.0) {
+        double left = e->pax_done_at + e->late_bags_delay - e->run_time;
+        return left > 0.0 ? left : 0.0;
+    }
+    return 0.0;
+}
+
+/* Bags that may be loaded now: the late ones come after boarding. */
+static int bags_available(const sl_engine *e)
+{
+    int target = sl_load_bags(&e->target, &e->layout);
+    double share = late_bags_wait(e) != 0.0 ? e->bags_checked_in : 1.0;
+
     return (int)floor(target * share + 1e-9);
+}
+
+static void mark_done(sl_engine *e, sl_op_kind kind)
+{
+    snap(e, kind);
+    e->ops[kind].status = SL_OP_DONE;
+    if (kind == SL_OP_PAX) {
+        e->pax_done_at = e->run_time;
+    }
 }
 
 /*
@@ -822,8 +856,7 @@ int sl_engine_step(sl_engine *e, double dt, const sl_engine_inputs *in)
             continue;
         }
         if (op_complete(e, kind)) {
-            snap(e, kind);
-            op->status = SL_OP_DONE;
+            mark_done(e, kind);
             done |= SL_OP_BIT(k);
             continue;
         }
@@ -860,8 +893,7 @@ int sl_engine_step(sl_engine *e, double dt, const sl_engine_inputs *in)
             break;
         }
         if (op_complete(e, kind)) {
-            snap(e, kind);
-            op->status = SL_OP_DONE;
+            mark_done(e, kind);
             done |= SL_OP_BIT(k);
         }
     }
@@ -957,11 +989,15 @@ double sl_engine_eta(const sl_engine *e, sl_op_kind kind)
         return op->setup_left + work_time(e, kind);
     case SL_OP_RUNNING: {
         double w = work_time(e, kind);
-        /* Bags of late passengers arrive with the end of boarding. */
+        /* The late bags arrive some minutes after boarding. */
         if (kind == SL_OP_CARGO && bags_diff(e) > 0) {
-            double pax_eta = sl_engine_eta(e, SL_OP_PAX);
-            if (pax_eta > w) {
-                w = pax_eta;
+            double wait = late_bags_wait(e);
+            double late = wait < 0.0
+                              ? sl_engine_eta(e, SL_OP_PAX)
+                                    + e->late_bags_delay
+                              : wait;
+            if (late > w) {
+                w = late;
             }
         }
         return w;
