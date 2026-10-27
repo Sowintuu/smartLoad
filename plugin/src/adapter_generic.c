@@ -53,6 +53,7 @@ typedef struct generic_refs {
     sl_dataref brake_trap;   /* hydraulic parking brake valve, 0 = none */
     sl_dataref brake_accu;   /* brake accumulator pressure ratio */
     sl_dataref beacon;
+    sl_dataref seat_belts;   /* 0 off, 1 auto, 2 on (to verify) */
     sl_dataref gpu_on;
     sl_dataref is_chocked;
     sl_dataref gpu_volts;
@@ -89,6 +90,7 @@ static const char *const k_datarefs[] = {
     "sim/aircraft/gear/acf_park_brake_trap",
     "sim/cockpit2/hydraulics/indicators/brake_accumulator_pressure_ratio",
     "sim/cockpit2/switches/beacon_on",
+    "sim/cockpit2/switches/fasten_seat_belts",
     "sim/cockpit/electrical/gpu_on",
     "sim/flightmodel2/gear/is_chocked",
     "sim/cockpit2/electrical/GPU_generator_volts",
@@ -207,6 +209,11 @@ static int generic_init(sl_adapter *ad, sl_layout *layout)
         sim, "sim/cockpit2/hydraulics/indicators/"
              "brake_accumulator_pressure_ratio", 0);
     r->beacon = find(sim, "sim/cockpit2/switches/beacon_on", 1);
+    r->seat_belts = find(sim, "sim/cockpit2/switches/fasten_seat_belts", 0);
+    if (r->seat_belts == NULL) {
+        r->seat_belts =
+            find(sim, "sim/cockpit/switches/fasten_seat_belts", 0);
+    }
     r->gpu_on = find(sim, "sim/cockpit/electrical/gpu_on", 0);
     r->is_chocked = find(sim, "sim/flightmodel2/gear/is_chocked", 0);
     r->gpu_volts =
@@ -291,6 +298,11 @@ static void generic_read_phase(sl_adapter *ad, sl_phase *phase)
             || sim->get_i(sim->ctx, r->brake_trap) == 0
             || sim->get_f(sim->ctx, r->brake_accu) >= BRAKE_PRESSURE_MIN);
     phase->beacon = sim->get_i(sim->ctx, r->beacon) != 0;
+    /* AUTO counts as on: on the ground with the gear down the signs are
+     * lit in AUTO. */
+    phase->seat_belts = r->seat_belts != NULL
+                            ? sim->get_i(sim->ctx, r->seat_belts) != 0
+                            : -1;
     if (engines <= 0 || engines > XP_ENGINES) {
         engines = XP_ENGINES;
     }
@@ -549,6 +561,18 @@ static int generic_ext_pwr_switch(sl_adapter *ad)
     return sim->get_i(sim->ctx, r->gpu_on) != 0;
 }
 
+static int generic_release_parking_brake(sl_adapter *ad)
+{
+    const sl_sim_io *sim = ad->sim;
+    generic_refs *r = ad->priv;
+
+    if (r->parking_brake == NULL) {
+        return -1;
+    }
+    sim->set_f(sim->ctx, r->parking_brake, 0.0f);
+    return 0;
+}
+
 sl_adapter *sl_adapter_generic(const sl_sim_io *sim)
 {
     memset(&g_refs, 0, sizeof(g_refs));
@@ -560,6 +584,7 @@ sl_adapter *sl_adapter_generic(const sl_sim_io *sim)
     g_adapter.read_payload = NULL;
     g_adapter.update = NULL;
     g_adapter.external_change = generic_external_change;
+    g_adapter.release_parking_brake = generic_release_parking_brake;
     g_adapter.set_chocks = generic_set_chocks;
     g_adapter.set_gpu = generic_set_gpu;
     g_adapter.chocks_state = generic_chocks_state;

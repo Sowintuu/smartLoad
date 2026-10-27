@@ -47,6 +47,7 @@ typedef struct sl_turn {
     int time_factor;     /* 1, 2, 5, 10; 0 = instant */
     double arrival_timer;
     const char *blocked[SL_OP_COUNT];  /* last reported block reasons */
+    int fuel_belt_warning;  /* fuelling, pax on board, seat belt signs on */
     sl_event_cb on_event;
     void *user;
 } sl_turn;
@@ -92,6 +93,10 @@ void sl_turn_limits(const sl_turn *t, sl_limits *out);
 void sl_turn_weights(const sl_turn *t, int target, sl_weights *out);
 /* SL_LIMIT_* bits exceeded by the target load. */
 int sl_turn_target_exceeded(const sl_turn *t);
+
+/* Warning text for an op (e.g. seat belt signs while fuelling), or NULL.
+ * The op continues; this is information for the crew. */
+const char *sl_turn_op_warning(const sl_turn *t, sl_op_kind kind);
 
 /* 1 while the engine is paused by the user. */
 int sl_turn_paused(const sl_turn *t);

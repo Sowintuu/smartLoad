@@ -42,8 +42,8 @@ static int has_event(const event_log *log, const char *code)
     return 0;
 }
 
-static const sl_phase k_parked = {1, 0.0, 0, 1, 0, 1};
-static const sl_phase k_flying = {0, 120.0, 1, 0, 1, 0};
+static const sl_phase k_parked = {1, 0.0, 0, 1, 0, 1, 0};
+static const sl_phase k_flying = {0, 120.0, 1, 0, 1, 0, 0};
 
 static void make_turn(sl_turn *t, event_log *log)
 {
@@ -267,8 +267,82 @@ static void test_blocked_and_session_start(void)
     CHECK(!t.has_sheet);
 }
 
+static int count_event(const event_log *log, const char *code)
+{
+    int i;
+    int n = 0;
+
+    for (i = 0; i < log->n; i++) {
+        n += strcmp(log->codes[i], code) == 0;
+    }
+    return n;
+}
+
+static void test_fuel_seat_belts(void)
+{
+    sl_turn t;
+    event_log log;
+    sl_loadsheet sheet;
+    sl_load load;
+    sl_phase belts = k_parked;
+    const sl_layout *l = &t.engine.layout;
+    double fuel;
+
+    /* 50 passengers stay on board while fuel is added. */
+    make_turn(&t, &log);
+    memset(&load, 0, sizeof(load));
+    load.pax[0] = 50;
+    sl_turn_reset(&t, &load, &k_parked);
+    make_sheet(&sheet, 50, 4000.0);
+    sheet.bags = 0;
+    sheet.cargo_kg = 0.0;
+    sl_turn_set_loadsheet(&t, &sheet);
+    CHECK(sl_turn_start(&t, SL_OPS_ALL, &k_parked) == NULL);
+    sl_turn_set_time_factor(&t, 10);
+
+    /* Signs off: no warning. */
+    tick_until(&t, &k_parked, 15.0, SL_STATE_LOADED);
+    CHECK(t.engine.ops[SL_OP_FUEL].status == SL_OP_RUNNING);
+    CHECK(sl_turn_op_warning(&t, SL_OP_FUEL) == NULL);
+
+    /* Signs on: one warning, fuelling continues. */
+    belts.seat_belts = 1;
+    fuel = sl_load_fuel(&t.engine.current, l);
+    tick_until(&t, &belts, 5.0, SL_STATE_LOADED);
+    CHECK(count_event(&log, "FUEL_SEAT_BELTS") == 1);
+    CHECK(strcmp(sl_turn_op_warning(&t, SL_OP_FUEL), "seat belt signs on")
+          == 0);
+    CHECK(sl_load_fuel(&t.engine.current, l) > fuel);
+    CHECK(sl_turn_op_warning(&t, SL_OP_PAX) == NULL);
+
+    /* Signs off again: warning gone; on again: a new warning. */
+    tick_until(&t, &k_parked, 1.0, SL_STATE_LOADED);
+    CHECK(sl_turn_op_warning(&t, SL_OP_FUEL) == NULL);
+    tick_until(&t, &belts, 1.0, SL_STATE_LOADED);
+    CHECK(count_event(&log, "FUEL_SEAT_BELTS") == 2);
+
+    /* Unknown sign state (-1) or no passengers: no warning. */
+    belts.seat_belts = -1;
+    tick_until(&t, &belts, 1.0, SL_STATE_LOADED);
+    CHECK(sl_turn_op_warning(&t, SL_OP_FUEL) == NULL);
+    tick_until(&t, &k_parked, 600.0, SL_STATE_LOADED);
+    CHECK(t.state == SL_STATE_LOADED);
+    belts.seat_belts = 1;
+    tick_until(&t, &belts, 1.0, SL_STATE_IDLE);
+    CHECK(sl_turn_op_warning(&t, SL_OP_FUEL) == NULL);
+
+    make_turn(&t, &log);
+    make_sheet(&sheet, 0, 4000.0);
+    sl_turn_set_loadsheet(&t, &sheet);
+    sl_turn_start(&t, SL_OP_BIT(SL_OP_FUEL), &k_parked);
+    sl_turn_set_time_factor(&t, 10);
+    tick_until(&t, &belts, 30.0, SL_STATE_LOADED);
+    CHECK(count_event(&log, "FUEL_SEAT_BELTS") == 0);
+}
+
 void test_turn(void)
 {
+    test_fuel_seat_belts();
     test_full_turnaround();
     test_instant_and_abort();
     test_blocked_and_session_start();

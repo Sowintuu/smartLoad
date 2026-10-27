@@ -70,3 +70,15 @@ def test_probe_lines():
     assert lines[0] == ("Dataref probe (toliss adapter): 2 checked, "
                         "1 missing (details in smartLoad.log)", "warning")
     assert lines[1] == ("Not found: AirbusFBW/X", "warning")
+
+
+def test_dots():
+    assert display.ground_dot(True, None) == "set"
+    assert display.ground_dot(False, None) == "unset"
+    assert display.ground_dot(False, "on") == "moving"
+    assert display.ground_dot(True, "off") == "moving"
+    assert display.door_dot("open") == "set"
+    assert display.door_dot("opening") == "moving"
+    assert display.door_dot("closing") == "moving"
+    assert display.door_dot("closed") == "unset"
+    assert display.door_dot("unknown") == "unset"

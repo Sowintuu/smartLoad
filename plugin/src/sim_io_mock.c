@@ -383,6 +383,7 @@ sl_sim_io sl_sim_mock_init(sl_sim_mock *mock)
                  "sim/cockpit2/hydraulics/indicators/"
                  "brake_accumulator_pressure_ratio", 1.0f);
     define_value(mock, "sim/cockpit2/switches/beacon_on", 0.0f);
+    define_value(mock, "sim/cockpit2/switches/fasten_seat_belts", 0.0f);
     /* Ground services: EXT PWR contactor, native chocks and GPU */
     define_value(mock, "sim/cockpit/electrical/gpu_on", 0.0f);
     define_array(mock, "sim/flightmodel2/gear/is_chocked", 10, NULL, 0);

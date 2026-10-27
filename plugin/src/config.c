@@ -131,6 +131,7 @@ static int apply_auto(sl_config *cfg, const cJSON *obj)
     bad += get_bool(obj, "departure_chocks", &g->departure_chocks);
     bad += get_bool(obj, "remove_on_beacon", &g->remove_on_beacon);
     bad += get_bool(obj, "session_start_ground_services", &g->session_start);
+    bad += get_bool(obj, "loaded_chocks_release_brake", &g->loaded_chocks);
     return bad;
 }
 
@@ -233,6 +234,8 @@ cJSON *sl_config_options_json(const sl_config *cfg)
     cJSON_AddBoolToObject(autos, "departure_gpu", g->departure_gpu);
     cJSON_AddBoolToObject(autos, "departure_chocks", g->departure_chocks);
     cJSON_AddBoolToObject(autos, "remove_on_beacon", g->remove_on_beacon);
+    cJSON_AddBoolToObject(autos, "loaded_chocks_release_brake",
+                          g->loaded_chocks);
     cJSON_AddBoolToObject(autos, "session_start_ground_services",
                           g->session_start);
     return root;

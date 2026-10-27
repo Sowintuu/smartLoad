@@ -122,3 +122,21 @@ def op_percent(op, current, target):
     if target > 0:
         return max(0, min(100, round(100 * current / target)))
     return 0
+
+
+# Status dots (O-16): placed / connected / open, moving, not set.
+DOT = "\u25cf"
+DOT_COLORS = {"set": "#2e9d4a", "moving": "#e67e22", "unset": "#9e9e9e"}
+
+
+def ground_dot(on, pending):
+    """Dot kind for chocks or GPU from the plugin's ground state."""
+    if pending in ("on", "off"):
+        return "moving"
+    return "set" if on else "unset"
+
+
+def door_dot(text):
+    """Dot kind for a door from its text ('open', 'opening', ...)."""
+    return {"open": "set", "opening": "moving",
+            "closing": "moving"}.get(text, "unset")

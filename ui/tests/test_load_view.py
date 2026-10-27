@@ -147,7 +147,7 @@ def test_simbrief_to_final_loadsheet(qapp, devhost, ofp_server,
                                      tmp_settings):
     window = make_window(devhost.port, detail_level="standard")
     view = window.view
-    assert wait_until(lambda: window.options_view.isEnabled())
+    assert wait_until(lambda: window.options_view.plugin_options_editable())
     view.fetcher.base_url = ofp_server
     view.pilot_edit.setText("1")
     view.fetch_button.click()
@@ -190,7 +190,7 @@ def test_options_and_limits(qapp, devhost, tmp_settings):
     window = make_window(devhost.port, detail_level="standard")
     view = window.view
     options = window.options_view
-    assert wait_until(lambda: options.isEnabled())
+    assert wait_until(lambda: options.plugin_options_editable())
     options.block_limits.setChecked(True)
     options.fuel_rate.setValue(900)
     assert wait_until(lambda: view.options.get("loading", {}).get(
@@ -225,7 +225,7 @@ def ground(view):
 def test_ground_services_turnaround(qapp, devhost, tmp_settings):
     window = make_window(devhost.port, detail_level="standard")
     view = window.view
-    assert wait_until(lambda: window.options_view.isEnabled())
+    assert wait_until(lambda: window.options_view.plugin_options_editable())
     # Session start at the gate: chocks and GPU in place.
     assert ground(view).get("chocks") and ground(view).get("gpu")
     assert view.chocks_label.text() == "Chocks in place"
@@ -252,15 +252,20 @@ def test_ground_services_turnaround(qapp, devhost, tmp_settings):
     assert wait_until(lambda: view.state.get("state") == "LOADED")
     assert ground(view)["departure_armed"]
     assert view.ready_button.text() == "Departure rules active"
+    # Loaded: the aircraft rests on the chocks, parking brake released.
+    assert wait_until(lambda: not view.state["phase"]["parking_brake"])
+    assert ground(view)["chocks"]
+    assert "parking brake released" in window.log_view.toPlainText()
 
-    # The pilot switches EXT PWR on and later off -> GPU removed;
-    # beacon on -> chocks removed.
+    # The pilot switches EXT PWR on and later off -> GPU removed; sets the
+    # parking brake -> chocks removed.
     devhost.command("extpwr 1")
     assert wait_until(lambda: ground(view).get("ext_pwr"))
     devhost.command("extpwr 0")
     assert wait_until(lambda: not ground(view).get("gpu"))
-    devhost.command("beacon 1")
+    devhost.command("brake 1")
     assert wait_until(lambda: not ground(view).get("chocks"))
+    devhost.command("beacon 1")
 
     devhost.command("depart")
     assert wait_until(lambda: view.state.get("state") == "DEPARTED")
@@ -282,7 +287,7 @@ def test_ground_services_turnaround(qapp, devhost, tmp_settings):
 def test_chocks_wait_for_brake_pressure(qapp, devhost, tmp_settings):
     window = make_window(devhost.port, detail_level="standard")
     view = window.view
-    assert wait_until(lambda: window.options_view.isEnabled())
+    assert wait_until(lambda: window.options_view.plugin_options_editable())
     set_factor(view, 0)
     view.ready_button.click()
     assert wait_until(lambda: ground(view).get("departure_armed"))
@@ -321,9 +326,9 @@ def test_english_number_format(qapp):
 def test_probe_and_export(qapp, devhost, tmp_settings):
     window = make_window(devhost.port, detail_level="standard")
     options = window.options_view
-    assert wait_until(lambda: options.isEnabled())
+    assert wait_until(lambda: options.plugin_options_editable())
     options.probe_button.click()
-    assert wait_until(lambda: "Dataref probe (generic adapter): 24 checked, "
+    assert wait_until(lambda: "Dataref probe (generic adapter): 25 checked, "
                       "0 missing" in window.log_view.toPlainText())
     options.export_button.click()
     exported = devhost.folder / "exports" / "mock.json"
@@ -399,4 +404,56 @@ def test_plan_shown_before_sending(qapp, tmp_settings):
     view._show_flight()  # as after a SimBrief fetch
     plan_cell = window.details.weight_cells["zfw_kg"][0]
     assert plan_cell.text() == "51,323"
+    window.close()
+
+
+@requires_devhost
+def test_small_items(qapp, devhost, tmp_settings):
+    """O-11 seat belt warning, O-12 option, O-14 offline options, O-16."""
+    from smartload_ui import settings as settings_mod
+
+    window = make_window(devhost.port, detail_level="standard")
+    view = window.view
+    options = window.options_view
+    assert wait_until(lambda: options.plugin_options_editable())
+    # O-12: new option, on by default; O-13 labels.
+    assert options.auto_checks["loaded_chocks_release_brake"].isChecked()
+    assert options.auto_checks["arrival_chocks"].text() == (
+        "Arrival: set chocks after engine shutdown")
+    # O-16: chocks and GPU in place at the gate -> green dots.
+    assert view.chocks_dot.property("dot") == "set"
+    assert view.gpu_dot.property("dot") == "set"
+    view.chocks_button.click()
+    assert wait_until(lambda: view.chocks_dot.property("dot") == "unset")
+
+    # O-11: passengers on board, fuelling, seat belt signs on.
+    view.pax_spin.setValue(30)
+    view.fuel_spin.set_kg(3000)
+    view.factor_combo.setCurrentIndex(view.factor_combo.findData(0))
+    assert wait_until(lambda: view.state.get("time_factor") == 0)
+    view.start_button.click()
+    assert wait_until(lambda: view.state.get("state") == "LOADED")
+    view.fuel_spin.set_kg(9000)
+    view.factor_combo.setCurrentIndex(view.factor_combo.findData(1))
+    assert wait_until(lambda: view.state.get("time_factor") == 1)
+    devhost.command("belts 1")
+    view.start_button.click()
+    assert wait_until(lambda: "Seat belt signs on!"
+                      in view.rows["fuel"][2].text())
+    assert "switch the seat belt signs off" in window.log_view.toPlainText()
+    devhost.command("belts 0")
+    assert wait_until(lambda: "Seat belt" not in view.rows["fuel"][2].text())
+
+    # O-14: the options are remembered and shown read-only offline.
+    assert window.settings.plugin_options.get("auto")
+    window.close()
+    devhost.stop()
+    window = MainWindow(settings_mod.load())
+    options = window.options_view
+    assert not options.plugin_options_editable()
+    assert options.loading_note.isVisibleTo(options)
+    assert "last known values" in options.loading_note.text()
+    assert options.auto_checks["loaded_chocks_release_brake"].isChecked()
+    assert options.on_top.isEnabled()          # Other tab: always
+    assert not options.diag_box.isEnabled()
     window.close()

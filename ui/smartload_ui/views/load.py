@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from smartload_ui import display, simbrief
+from smartload_ui.views.widgets import make_dot, set_dot
 
 MAX_PAX = 999
 MAX_BAGS = 2000
@@ -199,6 +200,8 @@ class LoadView(QWidget):
         grid = QGridLayout(ground_box)
         self.chocks_label = QLabel()
         self.gpu_label = QLabel()
+        self.chocks_dot = make_dot()
+        self.gpu_dot = make_dot()
         self.chocks_button = QPushButton("Remove chocks")
         self.chocks_button.clicked.connect(lambda: self._toggle_ground(
             "chocks"))
@@ -212,12 +215,14 @@ class LoadView(QWidget):
         self.ready_button.clicked.connect(
             lambda: self._command("ready_for_departure",
                                   what="Ready for departure"))
-        grid.addWidget(self.chocks_label, 0, 0)
-        grid.addWidget(self.chocks_button, 0, 1)
-        grid.addWidget(self.gpu_label, 1, 0)
-        grid.addWidget(self.gpu_button, 1, 1)
-        grid.addWidget(self.ready_button, 2, 0, 1, 2)
-        grid.setColumnStretch(0, 1)
+        grid.addWidget(self.chocks_dot, 0, 0)
+        grid.addWidget(self.chocks_label, 0, 1)
+        grid.addWidget(self.chocks_button, 0, 2)
+        grid.addWidget(self.gpu_dot, 1, 0)
+        grid.addWidget(self.gpu_label, 1, 1)
+        grid.addWidget(self.gpu_button, 1, 2)
+        grid.addWidget(self.ready_button, 2, 0, 1, 3)
+        grid.setColumnStretch(1, 1)
         self.standard_widgets.append(self.ready_button)
         layout.addWidget(ground_box)
 
@@ -448,15 +453,18 @@ class LoadView(QWidget):
     def _update_ground(self, connected, plugin_state, state):
         ground = state.get("ground") or {}
         visible = self.aircraft.get("capabilities") or {}
-        for kind, label, button, texts, place in (
-                ("chocks", self.chocks_label, self.chocks_button,
+        for kind, label, dot, button, texts, place in (
+                ("chocks", self.chocks_label, self.chocks_dot,
+                 self.chocks_button,
                  ("Chocks in place", "No chocks", "Placing chocks",
                   "Removing chocks"), ("Place chocks", "Remove chocks")),
-                ("gpu", self.gpu_label, self.gpu_button,
+                ("gpu", self.gpu_label, self.gpu_dot, self.gpu_button,
                  ("GPU connected", "No GPU", "Connecting GPU",
                   "Disconnecting GPU"), ("Connect GPU", "Disconnect GPU"))):
             on = bool(ground.get(kind))
             pending = ground.get(f"{kind}_pending")
+            set_dot(dot, display.ground_dot(on, pending) if state
+                    else "unset")
             if not state:
                 text = "-"
             elif pending == "on":
@@ -515,9 +523,16 @@ class LoadView(QWidget):
             else:
                 amount.setText(f"{display.kg_to_unit(cur, units):,.0f} / "
                                f"{display.format_mass(tgt, units)}")
-            status.setText(display.op_text(kind, op))
+            text = display.op_text(kind, op)
+            warning = (op or {}).get("warning")
+            if warning:
+                # e.g. seat belt signs while fuelling: it continues
+                text = (f"{text} \u00b7 " if text else "") + (
+                    warning[0].upper() + warning[1:] + "!")
+            status.setText(text)
             blocked = bool(op and op.get("blocked")
                            and op.get("status") not in ("idle", "done"))
+            blocked = blocked or bool(warning)
             status.setStyleSheet("color: #d35400;" if blocked else "")
 
     def _update_summary(self, state):

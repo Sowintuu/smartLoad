@@ -196,6 +196,9 @@ class MainWindow(QMainWindow):
         self.options_view.units_selected.connect(self._set_units)
         self.options_view.on_top_toggled.connect(self._set_always_on_top)
         self.options_dialog = OptionsDialog(self.options_view, self)
+        if self.settings.plugin_options:
+            self.options_view.update_options(self.settings.plugin_options)
+            self.options_view.set_connected(False)
 
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
@@ -320,7 +323,7 @@ class MainWindow(QMainWindow):
             self.aircraft_label.setText("-")
             self.view.update_state({})
             self.details.update_state({})
-            self.options_view.setEnabled(False)
+            self.options_view.set_connected(False)
         self.status_text.setText(text)
         self.status_dot.setStyleSheet(f"color: {STATUS_COLORS[state]};")
 
@@ -338,7 +341,10 @@ class MainWindow(QMainWindow):
         elif msg_type == "options":
             self.view.set_options(payload)
             self.options_view.update_options(payload)
-            self.options_view.setEnabled(True)
+            self.options_view.set_connected(True)
+            if payload != self.settings.plugin_options:
+                self.settings.plugin_options = payload
+                settings_mod.save(self.settings)
         elif msg_type == "event":
             self.add_log(payload.get("message", ""),
                          payload.get("level", "info"))

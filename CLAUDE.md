@@ -25,6 +25,11 @@ protocol, milestones and open points).
 - UI: tabs (Load, Weights, Cabin & doors) + Options window (O-9 done).
   Open for v1.1: always on top under Wayland (O-10). Not yet tested in the sim:
   UI window against X-Plane (part 2), SimBrief, pause, engine start.
+- Small items O-11 (seat belt warning while fuelling), O-12 (chocks +
+  parking brake release when loaded), O-13 (labels), O-14 (options offline,
+  read-only), O-16 (status dots) done 2026-10-27 with unit/e2e tests; the
+  new datarefs need a sim check (TESTPLAN part 7). Next: M6 (packaging,
+  release), then O-17.
 
 ## Working with the simulator
 

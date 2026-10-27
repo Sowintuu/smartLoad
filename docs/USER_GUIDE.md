@@ -85,7 +85,19 @@ cargo or fuelling on their own and a random seed for reproducible runs.
 - *Loading*: sequence, fuelling with passengers on board, unloading the
   holds while passengers deboard, latest boarding start, fuel flow and the
   other loading rules, standard weights.
-- *Ground services*: each automatic chocks/GPU/deboarding rule.
+- *Ground services*: each automatic chocks/GPU/deboarding rule, including
+  "Loading complete: set chocks, release parking brake" (the aircraft rests
+  on the chocks; set the brake again before pushback and the chocks are
+  removed).
+
+Loading and ground service options are stored in the plugin. Without a
+connection the window shows the last known values greyed out; connect to
+X-Plane to change them.
+
+Green, orange and grey dots in front of chocks, GPU and each door show at a
+glance what is in place or open (orange: being placed, removed or moving).
+If you fuel with passengers on board and the seat belt signs are on, the
+fuel row shows "Seat belt signs on!" – switch them off; fuelling continues.
 - *Other*: SimBrief (passenger/bag weights, bag split) and Window
   (automatic loadsheet, units, always on top (no effect under Wayland – use your window manager's
   "keep above")).

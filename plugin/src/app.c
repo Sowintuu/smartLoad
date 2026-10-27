@@ -522,6 +522,12 @@ static cJSON *ops_json(const sl_app *app, double *eta_total)
         } else {
             cJSON_AddNullToObject(o, "blocked");
         }
+        if (sl_turn_op_warning(&app->turn, (sl_op_kind)k) != NULL) {
+            cJSON_AddStringToObject(
+                o, "warning", sl_turn_op_warning(&app->turn, (sl_op_kind)k));
+        } else {
+            cJSON_AddNullToObject(o, "warning");
+        }
     }
     return ops;
 }
@@ -1673,6 +1679,11 @@ static void update_ground(sl_app *app, double dt, int paused)
         if (err != NULL) {
             SL_WARN("automatic deboarding not possible: %s", err);
         }
+    }
+    if ((result & SL_GROUND_RELEASE_BRAKE)
+        && (app->adapter->release_parking_brake == NULL
+            || app->adapter->release_parking_brake(app->adapter) != 0)) {
+        SL_WARN("cannot release the parking brake in this aircraft");
     }
     write_ground(app);
 }

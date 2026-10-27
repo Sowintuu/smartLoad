@@ -18,6 +18,7 @@ typedef struct sl_phase {
     int beacon;           /* on */
     int brake_holds;      /* parking brake set and able to hold the
                              aircraft (hydraulic brakes: pressure) */
+    int seat_belts;       /* seat belt signs: 1 on, 0 off, -1 unknown */
 } sl_phase;
 
 #endif /* SL_PHASE_H */

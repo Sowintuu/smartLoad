@@ -466,6 +466,14 @@ The engine checks, before start and continuously:
 
 All warnings are sent to the UI as events and logged.
 
+**Seat belt signs while fuelling (O-11):** fuelling with passengers on board
+needs the seat belt signs off (passengers must be able to leave quickly).
+While fuel is moving (setup or running), passengers are on board and the
+signs are on, smartLoad sends the warning `FUEL_SEAT_BELTS` once ("switch
+the seat belt signs off") and the state has `ops.fuel.warning = "seat belt
+signs on"`; the UI shows "Seat belt signs on!" in orange in the fuel row.
+Fuelling continues. Unknown sign state (dataref missing) = no warning.
+
 If a limit is known from both the aircraft and the loadsheet, the smaller
 value applies. TOW = ramp weight − taxi fuel, LAW = TOW − trip fuel (taxi and
 trip fuel come from the loadsheet; without them TOW = ramp weight and no LAW
@@ -619,6 +627,21 @@ always active on the ground.
   brake holds. Manual removal does not wait.
 - Chocks are never removed while the aircraft is in `ARRIVED`/`UNLOADING`
   within the arrival debounce, to avoid placing and removing them at once.
+
+### 8.3a Loading complete: chocks and parking brake (O-12)
+
+Option `loaded_chocks_release_brake` (default on), as in the Airbus
+procedure: when loading is complete (`LOADED`), chocks are placed if they are
+not in place (crew delay 10–30 s), and once they are in place smartLoad
+releases the parking brake (ToLiss: command
+`toliss_airbus/park_brake_release` "Park Brake Lever to OFF", fallback
+`AirbusFBW/ParkBrake` = 0; generic: `sim/flightmodel/controls/parkbrake` =
+0; adapter call
+`release_parking_brake`). Event `BRAKE_RELEASED` "Chocks in place, parking
+brake released". The aircraft then rests on the chocks; setting the parking
+brake again before pushback removes them (8.3). Nothing happens if the brake
+is already released, the state leaves `LOADED`, the chocks are being removed
+(e.g. beacon on) or the aircraft is not on the ground.
 
 ### 8.4 Manual control
 
@@ -1003,7 +1026,7 @@ After `hello` the plugin sends `welcome`, `options`, `aircraft` and `state`.
   "loadsheet": { "...": "as 11.5" }, "loadsheet_pending": false,
   "ops": {
     "pax":   { "status": "running", "direction": "load", "progress": 0.35,
-               "eta_s": 420, "blocked": null },
+               "eta_s": 420, "blocked": null, "warning": null },
     "cargo": { "...": "same" }, "fuel": { "...": "same" }
   },
   "eta_s": 610,
@@ -1042,7 +1065,12 @@ Event codes (M1): `LOADING_STARTED`, `LOADING_COMPLETE`, `LOADING_ABORTED`,
 `LIMIT_MZFW`, `LIMIT_MTOW`, `LIMIT_MLW`, `CHOCKS_ON`, `CHOCKS_OFF`,
 `CHOCKS_WAIT_BRAKE`,
 `GPU_CONNECTED`, `GPU_DISCONNECTED`, `GROUND_REMOVED`,
-`READY_FOR_DEPARTURE`, `COMMAND_FAILED`.
+`READY_FOR_DEPARTURE`, `COMMAND_FAILED`, `BRAKE_RELEASED` (8.3a),
+`FUEL_SEAT_BELTS` (7.6).
+
+`ops.*.warning` is a text for the crew while the operation continues
+(today only `ops.fuel.warning = "seat belt signs on"`, 7.6), `null`
+otherwise.
 
 `ground.*_pending` is `"on"`/`"off"` while the ground crew is on its way;
 `ext_pwr` is the cockpit switch (`null` = unknown); `deboard_in_s` counts
@@ -1232,6 +1260,13 @@ Windows/macOS): plugin host/port, SimBrief ID, units, detail level, always
 on top, window geometry, `use_simbrief_weights`, `split_simbrief_bags`,
 `show_loadsheet_on_complete`. Default weights live in the plugin options.
 
+Offline (O-14): the UI keeps the last `options` message in its settings
+(`plugin_options`) and shows these values read-only with the note "Not
+connected: last known values. Connect to X-Plane to change these options".
+They become editable once the plugin sends its current options after
+connecting. The Other tab is always enabled, Diagnostics only when
+connected.
+
 ### 12.5 Loadsheet
 
 Airline style (EDP/ACARS layout), monospace, copyable, in a separate
@@ -1267,6 +1302,7 @@ lb as selected in the UI.
     "departure_gpu": true,
     "departure_chocks": true,
     "remove_on_beacon": true,
+    "loaded_chocks_release_brake": true,
     "session_start_ground_services": true
   },
   "loading": {
@@ -1421,10 +1457,10 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | O-8 | Generic datarefs | All names in 8.1 and 9.3 (incl. `acf_tank_X`, `ENGN_running`) to be verified in T1. |
 | O-9 | UI layout | Done 2026-10-26: tabs + Options window (12.2). |
 | O-10 | Always on top under Wayland (v1.1) | KWin ignores Qt's stay-on-top hint for Wayland windows (tested 2026-10-26, KDE Plasma): the option has no effect there. Workarounds today: KDE "Keep Above Others" (Alt+F3) / window rule, or `QT_QPA_PLATFORM=xcb`. Works on X11, Windows, macOS (to verify). |
-| O-11 | Fuelling with passengers on board (user, 2026-10-26, later) | Seat belt signs must be off: show a warning if they are on, but do not stop fuelling. Needs the seat belt sign dataref (generic `sim/cockpit/switches/fasten_seat_belts`, ToLiss own). |
-| O-12 | Chocks and parking brake when loaded (user, 2026-10-26, later) | New option, default on: when loading is complete, chocks are placed (if not) and the parking brake is released (the aircraft rests on the chocks, as in the Airbus procedure). |
-| O-13 | Ground service option labels (user, 2026-10-26, later) | "Arrival: chocks" → "Arrival: set chocks after engine shutdown", "Arrival: GPU" → "Arrival: set GPU after engine shutdown". |
-| O-14 | Options without a connection (user, 2026-10-26, later) | Today the whole options view is disabled without a connection. Loading and ground service options live in the plugin (`smartLoad.json`) and can only be shown/changed through it: show them read-only with "connect to change", or edit offline and send them on connect. The Other tab (UI settings) needs no plugin and should always be enabled; Diagnostics needs the plugin. |
+| O-11 | Fuelling with passengers on board | Done 2026-10-27 (7.6): warning, fuelling continues. ToLiss `AirbusFBW/SeatBeltSignsOn` (from the dump); generic `sim/cockpit2/switches/fasten_seat_belts` (fallback `sim/cockpit/switches/fasten_seat_belts`, AUTO counts as on) – **to verify in the sim**. |
+| O-12 | Chocks and parking brake when loaded | Done 2026-10-27 (8.3a). ToLiss command `toliss_airbus/park_brake_release` and the generic parking brake write **to verify in the sim**. |
+| O-13 | Ground service option labels | Done 2026-10-27: "Arrival: set chocks / GPU after engine shutdown". |
+| O-14 | Options without a connection | Done 2026-10-27 (12.4): plugin options read-only with the last known values ("Connect to X-Plane to change these options"); Other tab always enabled; Diagnostics only when connected. |
 | O-15 | Better Pushback integration (planned for v1.1) | Decision 2026-10-26: integration **without code** – through Better Pushback's X-Plane commands/datarefs only (check them when it is implemented); planned for v1.1 as it is the simpler way. Integrate pushback (e.g. start pushback after departure clearance / ready for departure). License: Better Pushback is CDDL 1.0, generally considered GPL-incompatible, so no code copying into the GPL plugin; integration through its X-Plane commands/datarefs avoids the question. Dual licensing (GPL + CDDL) would be a decision of the author. |
-| O-16 | Status dots for chocks, GPU and doors (user, 2026-10-26, later) | Show a dot in front of chocks, GPU and each door in the control window when it is set (placed / connected / open), so the state is visible at a glance. |
+| O-16 | Status dots for chocks, GPU and doors | Done 2026-10-27: green = placed / connected / open, orange = being placed or removed / door moving, grey = not set (Load tab: chocks, GPU; Cabin & doors tab: each door). |
 | O-17 | Boarding start from the SimBrief off-block time (user, 2026-10-26, v1.1) | Use the planned off-block time from the SimBrief OFP (`times/sched_out`) to suggest when to start boarding, based on the expected loading duration (pax, doors, rates, fuelling, sequence). Optional: start boarding automatically at that time so loading completes on time. Decided 2026-10-26: time reference is an option (real time / sim time, default real time); the reserve between loading complete and off-block is an option, default 10 min (real operations: boarding complete about STD −10 min, final loadsheet, doors closed about STD −5 min, then pushback). |

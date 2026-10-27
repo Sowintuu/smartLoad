@@ -520,6 +520,32 @@ void sl_turn_set_doors(sl_turn *t, const sl_engine_inputs *in)
     t->doors.cargo_doors_closed = in->cargo_doors_closed;
 }
 
+const char *sl_turn_op_warning(const sl_turn *t, sl_op_kind kind)
+{
+    return kind == SL_OP_FUEL && t->fuel_belt_warning ? "seat belt signs on"
+                                                       : NULL;
+}
+
+/*
+ * Fuelling with passengers on board needs the seat belt signs off, so
+ * passengers can leave quickly. Warn only; fuelling continues.
+ */
+static void check_fuel_belts(sl_turn *t, const sl_phase *phase)
+{
+    const sl_op *fuel = &t->engine.ops[SL_OP_FUEL];
+    int fuelling = fuel->status == SL_OP_SETUP
+                   || fuel->status == SL_OP_RUNNING;
+    int warn = fuelling && phase->seat_belts == 1
+               && sl_load_pax(&t->engine.current, &t->engine.layout) > 0;
+
+    if (warn && !t->fuel_belt_warning) {
+        emit(t, SL_LOG_WARN, "FUEL_SEAT_BELTS",
+             "Fuelling with passengers on board: switch the seat belt "
+             "signs off");
+    }
+    t->fuel_belt_warning = warn;
+}
+
 void sl_turn_tick(sl_turn *t, double dt, const sl_phase *phase,
                   int sim_paused)
 {
@@ -543,5 +569,6 @@ void sl_turn_tick(sl_turn *t, double dt, const sl_phase *phase,
         done = sl_engine_step(&t->engine, dt * t->time_factor, &in);
     }
     report_ops(t, done);
+    check_fuel_belts(t, phase);
     check_done(t);
 }

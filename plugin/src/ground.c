@@ -38,6 +38,7 @@ void sl_ground_default_options(sl_ground_options *opt)
     opt->departure_chocks = 1;
     opt->remove_on_beacon = 1;
     opt->session_start = 1;
+    opt->loaded_chocks = 1;
 }
 
 void sl_ground_init(sl_ground *g, const sl_ground_options *opt,
@@ -118,6 +119,7 @@ void sl_ground_reset(sl_ground *g, sl_state state, const sl_phase *phase)
     g->last_beacon = phase->beacon;
     g->last_ext_pwr = -1;
     g->chocks_wait_brake = 0;
+    g->release_brake = 0;
     g->changed = 1;
     if (state == SL_STATE_IDLE && g->opt.session_start) {
         g->items[SL_GROUND_CHOCKS].on = 1;
@@ -175,6 +177,13 @@ static void on_state_change(sl_ground *g, sl_state from, sl_state to)
         }
         g->ready = 0;
         g->deboard_timer = -1.0;
+        return;
+    }
+    if (to == SL_STATE_LOADED && g->opt.loaded_chocks) {
+        /* Airbus procedure: once loaded the aircraft rests on the chocks
+         * and the parking brake is released (brakes cool, no stress). */
+        schedule(g, SL_GROUND_CHOCKS, 1, CHOCKS_ARRIVAL_S);
+        g->release_brake = 1;
         return;
     }
     if (from == SL_STATE_DEPARTED) {
@@ -247,6 +256,21 @@ int sl_ground_step(sl_ground *g, double dt, const sl_ground_inputs *in)
             continue;
         }
         apply(g, (sl_ground_kind)k, item->pending);
+    }
+
+    if (g->release_brake) {
+        const sl_ground_item *chocks = &g->items[SL_GROUND_CHOCKS];
+        if (in->state != SL_STATE_LOADED || chocks->pending == 0
+            || !ph->on_ground) {
+            g->release_brake = 0;
+        } else if (chocks->on && chocks->pending < 0) {
+            g->release_brake = 0;
+            if (ph->parking_brake) {
+                result |= SL_GROUND_RELEASE_BRAKE;
+                emit(g, SL_LOG_INFO, "BRAKE_RELEASED",
+                     "Chocks in place, parking brake released");
+            }
+        }
     }
 
     if (g->deboard_timer >= 0.0) {

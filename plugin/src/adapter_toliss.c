@@ -46,6 +46,9 @@ typedef struct toliss_refs {
     sl_dataref pax_door;         /* open ratio per door */
     sl_dataref cargo_door;
     sl_dataref cg;
+    sl_dataref park_brake;       /* parking brake handle, 1 = set */
+    sl_simcmd park_brake_release;  /* moves the lever like the pilot */
+    sl_dataref seat_belts;       /* signs lit */
     sl_simcmd apply;
     double apply_interval_s;
     int ext_pwr_index;
@@ -85,11 +88,14 @@ static const char *const k_datarefs[] = {
     "AirbusFBW/PaxDoorArray",
     "AirbusFBW/CargoDoorArray",
     "AirbusFBW/CGLocationPercent",
+    "AirbusFBW/ParkBrake",
+    "AirbusFBW/SeatBeltSignsOn",
     NULL
 };
 
 static const char *const k_commands[] = {
     "AirbusFBW/SetWeightAndCG",
+    "toliss_airbus/park_brake_release",
     NULL
 };
 
@@ -170,6 +176,10 @@ static int toliss_init(sl_adapter *ad, sl_layout *layout)
     r->pax_door = find(sim, "AirbusFBW/PaxDoorArray", 0);
     r->cargo_door = find(sim, "AirbusFBW/CargoDoorArray", 0);
     r->cg = find(sim, "AirbusFBW/CGLocationPercent", 0);
+    r->park_brake = find(sim, "AirbusFBW/ParkBrake", 0);
+    r->seat_belts = find(sim, "AirbusFBW/SeatBeltSignsOn", 0);
+    r->park_brake_release =
+        sim->find_command(sim->ctx, "toliss_airbus/park_brake_release");
     r->apply = sim->find_command(sim->ctx, "AirbusFBW/SetWeightAndCG");
     if (r->apply == NULL) {
         SL_ERROR("toliss: command AirbusFBW/SetWeightAndCG not found");
@@ -226,6 +236,27 @@ static void toliss_read_phase(sl_adapter *ad, sl_phase *phase)
     toliss_refs *r = ad->priv;
 
     r->generic->read_phase(r->generic, phase);
+    if (r->seat_belts != NULL) {
+        phase->seat_belts =
+            ad->sim->get_i(ad->sim->ctx, r->seat_belts) != 0;
+    }
+}
+
+/* ToLiss owns the parking brake: move its lever (command, with animation
+ * and sound), else its handle dataref, not X-Plane's ratio. */
+static int toliss_release_parking_brake(sl_adapter *ad)
+{
+    toliss_refs *r = ad->priv;
+
+    if (r->park_brake_release != NULL) {
+        ad->sim->command_once(ad->sim->ctx, r->park_brake_release);
+        return 0;
+    }
+    if (r->park_brake == NULL) {
+        return r->generic->release_parking_brake(r->generic);
+    }
+    ad->sim->set_i(ad->sim->ctx, r->park_brake, 0);
+    return 0;
 }
 
 static void toliss_read_load(sl_adapter *ad, const sl_layout *layout,
@@ -558,6 +589,7 @@ sl_adapter *sl_adapter_toliss(const sl_sim_io *sim, const sl_profile *profile)
     g_adapter.write_load = toliss_write_load;
     g_adapter.update = toliss_update;
     g_adapter.external_change = toliss_external_change;
+    g_adapter.release_parking_brake = toliss_release_parking_brake;
     g_adapter.set_chocks = toliss_set_chocks;
     g_adapter.set_gpu = toliss_set_gpu;
     g_adapter.chocks_state = toliss_chocks_state;

@@ -475,6 +475,18 @@ static void test_ground_services(void)
     CHECK(bool_at(msg, "departure_armed"));
     cJSON_Delete(msg);
 
+    /* Loaded: the aircraft rests on the chocks, parking brake released
+     * (O-12). The pilot sets it again before pushback. */
+    tick(app, &mock, 0.5);
+    CHECK(sl_sim_mock_get(&mock, BRAKE_REF, 0) == 0.0f);
+    sl_app_status(app, &st);
+    CHECK(st.chocks == 1);
+    sl_sim_mock_set(&mock, BRAKE_REF, 0, 1.0f);
+    tick(app, &mock, 0.5);
+    sl_app_status(app, &st);
+    CHECK(st.chocks == 0); /* brake set again -> chocks removed */
+    sl_app_run_command(app, SL_CMD_CHOCKS_TOGGLE);
+
     /* EXT PWR off in the cockpit -> GPU removed. */
     sl_sim_mock_set(&mock, GPU_REF, 0, 0.0f);
     tick(app, &mock, 0.5);
@@ -595,6 +607,10 @@ static sl_sim_io make_toliss(sl_sim_mock *mock)
     sl_sim_mock_define(mock, "AirbusFBW/CargoDoorArray", 4);
     sl_sim_mock_define(mock, "AirbusFBW/CGLocationPercent", 1);
     sl_sim_mock_set(mock, "AirbusFBW/CGLocationPercent", 0, 27.5f);
+    sl_sim_mock_define(mock, "AirbusFBW/ParkBrake", 1);
+    sl_sim_mock_set(mock, "AirbusFBW/ParkBrake", 0, 1.0f);
+    sl_sim_mock_define(mock, "AirbusFBW/SeatBeltSignsOn", 1);
+    sl_sim_mock_define_command(mock, "toliss_airbus/park_brake_release");
     sl_sim_mock_define_command(mock, SET_WEIGHT_CMD);
     sl_sim_mock_set(mock, "sim/flightmodel/weight/m_fixed", 0, 11500.0f);
     return sim;
@@ -658,6 +674,11 @@ static void test_toliss(void)
                - (1800.0 + 100 * 84.0 + 100 * 15.0 + 1000.0))
           < 0.5);
     CHECK(sl_sim_mock_get(&mock, "AirbusFBW/WriteFOB", 0) >= 5000.0f);
+    /* Loaded: chocks in place, the ToLiss parking brake lever released
+     * with its own command (once). */
+    tick(app, &mock, 1.0);
+    CHECK(sl_sim_mock_command_count(&mock, "toliss_airbus/park_brake_release")
+          == 1);
     CHECK(sl_sim_mock_get(&mock, "AirbusFBW/PaxDistrib", 0) > 0.3f
           && sl_sim_mock_get(&mock, "AirbusFBW/PaxDistrib", 0) < 0.7f);
 

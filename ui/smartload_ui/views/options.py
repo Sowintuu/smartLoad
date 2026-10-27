@@ -103,7 +103,9 @@ class OptionsView(QWidget):
         form.addRow("Std. passenger weight", self.pax_weight)
         form.addRow("Std. bag weight", self.bag_weight)
         form.addRow("Bags per passenger", self.bags_per_pax)
-        self.tabs.addTab(_page(box), "Loading")
+        self.loading_box = box
+        self.loading_note = _note()
+        self.tabs.addTab(_page(self.loading_note, box), "Loading")
 
         # widget -> (signal, option key, getter); key None = top level
         self.bindings = (
@@ -141,18 +143,29 @@ class OptionsView(QWidget):
         auto_box = QGroupBox("Ground services")
         auto_form = QFormLayout(auto_box)
         self.auto_checks = {}
-        for key, text in (
+        for key, text, tip in (
                 ("session_start_ground_services",
-                 "Flight start: chocks and GPU when starting at a gate"),
-                ("departure_gpu", "Departure: remove GPU when EXT PWR is off"),
+                 "Flight start: chocks and GPU when starting at a gate",
+                 ""),
+                ("loaded_chocks_release_brake",
+                 "Loading complete: set chocks, release parking brake",
+                 "As in the Airbus procedure the aircraft then rests on the "
+                 "chocks. Set the parking brake again before pushback; the "
+                 "chocks are removed then."),
+                ("departure_gpu", "Departure: remove GPU when EXT PWR is off",
+                 ""),
                 ("departure_chocks",
-                 "Departure: remove chocks when the parking brake is set"),
+                 "Departure: remove chocks when the parking brake is set",
+                 ""),
                 ("remove_on_beacon",
-                 "Departure: remove chocks and GPU at beacon on"),
-                ("arrival_chocks", "Arrival: chocks"),
-                ("arrival_gpu", "Arrival: GPU"),
-                ("auto_deboard", "Arrival: deboard automatically")):
+                 "Departure: remove chocks and GPU at beacon on", ""),
+                ("arrival_chocks",
+                 "Arrival: set chocks after engine shutdown", ""),
+                ("arrival_gpu", "Arrival: set GPU after engine shutdown",
+                 ""),
+                ("auto_deboard", "Arrival: deboard automatically", "")):
             check = QCheckBox(text)
+            check.setToolTip(tip)
             check.toggled.connect(
                 lambda on, k=key: self._send({"auto": {k: on}}))
             auto_form.addRow(check)
@@ -165,7 +178,9 @@ class OptionsView(QWidget):
             lambda v: self._send({"auto": {"deboard_delay_s": v}}))
         auto_form.addRow("Arrival: deboarding starts after",
                          self.deboard_delay)
-        self.tabs.addTab(_page(auto_box), "Ground services")
+        self.auto_box = auto_box
+        self.auto_note = _note()
+        self.tabs.addTab(_page(self.auto_note, auto_box), "Ground services")
 
         sb_box = QGroupBox("SimBrief")
         sb_form = QFormLayout(sb_box)
@@ -242,8 +257,38 @@ class OptionsView(QWidget):
         self.export_button.clicked.connect(self._export)
         diag_row.addWidget(self.probe_button)
         diag_row.addWidget(self.export_button)
-        self.tabs.addTab(_page(diag_box), "Diagnostics")
-        self.setEnabled(False)
+        self.diag_box = diag_box
+        self.diag_note = _note()
+        self.tabs.addTab(_page(self.diag_note, diag_box), "Diagnostics")
+        self._have_options = False
+        self.set_connected(False)
+
+    def set_connected(self, connected):
+        """Plugin options can only be changed through the plugin.
+
+        Offline, the last known values stay visible but read-only; the
+        Other tab (UI settings) is always available.
+        """
+        editable = connected and self._have_options
+        self.loading_box.setEnabled(editable)
+        self.auto_box.setEnabled(editable)
+        self.diag_box.setEnabled(connected)
+        if connected:
+            text = "" if self._have_options else "Waiting for the plugin..."
+        elif self._have_options:
+            text = ("Not connected: last known values. Connect to X-Plane "
+                    "to change these options.")
+        else:
+            text = ("Not connected: the options appear when smartLoad "
+                    "runs in X-Plane.")
+        for note in (self.loading_note, self.auto_note):
+            note.setText(text)
+            note.setVisible(bool(text))
+        self.diag_note.setText("Not connected." if not connected else "")
+        self.diag_note.setVisible(not connected)
+
+    def plugin_options_editable(self):
+        return self.loading_box.isEnabled()
 
     def set_aircraft(self, aircraft):
         index = self.adapter.findData(aircraft.get("adapter_override")
@@ -328,6 +373,7 @@ class OptionsView(QWidget):
             self.deboard_delay.setValue(int(autos["deboard_delay_s"]))
         for widget in widgets:
             widget.blockSignals(False)
+        self._have_options = True
 
     def _send(self, payload):
         def on_reply(message):
@@ -341,6 +387,14 @@ class OptionsView(QWidget):
     def _set_ui_option(self, attr, value):
         setattr(self.settings, attr, value)
         self.ui_options_changed.emit()
+
+
+def _note():
+    label = QLabel()
+    label.setWordWrap(True)
+    label.setStyleSheet("color: #d35400;")
+    label.setVisible(False)
+    return label
 
 
 def _page(*boxes):

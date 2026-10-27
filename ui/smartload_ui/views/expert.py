@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 
 from smartload_ui import display
 from smartload_ui.views.load import STARTABLE, MassSpinBox
+from smartload_ui.views.widgets import make_dot, set_dot
 
 # (button text, operation)
 SINGLE_OPS = (("Start boarding", "pax"), ("Start cargo", "cargo"),
@@ -71,6 +72,7 @@ class ExpertView(QWidget):
         self.hold_spins = []
         self.door_checks = {}
         self.door_labels = {}
+        self.door_dots = {}
         self.door_rates = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -139,6 +141,7 @@ class ExpertView(QWidget):
         self._clear(self.door_grid)
         self.zone_spins, self.zone_labels, self.hold_spins = [], [], []
         self.door_checks, self.door_labels, self.door_rates = {}, {}, {}
+        self.door_dots = {}
         for row, zone in enumerate(aircraft.get("zones") or []):
             spin = QSpinBox()
             spin.setRange(0, zone.get("seats") or 999)
@@ -181,13 +184,16 @@ class ExpertView(QWidget):
                        if door.get("boarding_rate") else ""))
                 rate.valueChanged.connect(self._user_edit)
                 self.door_rates[name] = rate
-                self.door_grid.addWidget(rate, row, 2)
+                self.door_grid.addWidget(rate, row, 3)
             else:
                 widget = QLabel(name)
             label = QLabel("-")
-            self.door_grid.addWidget(widget, row, 0)
-            self.door_grid.addWidget(label, row, 1)
+            dot = make_dot()
+            self.door_grid.addWidget(dot, row, 0)
+            self.door_grid.addWidget(widget, row, 1)
+            self.door_grid.addWidget(label, row, 2)
             self.door_labels[name] = label
+            self.door_dots[name] = dot
         self.door_box.setVisible(bool(self.door_labels))
         if not (aircraft.get("capabilities") or {}).get("doors_controlled"):
             self.door_box.setTitle("Doors (not controlled in this aircraft)")
@@ -268,6 +274,12 @@ class ExpertView(QWidget):
             label = self.door_labels.get(door.get("name"))
             if label is not None:
                 label.setText(door_text(door))
+                set_dot(self.door_dots[door.get("name")],
+                        display.door_dot(door_text(door)))
+        if not state:
+            for name, label in self.door_labels.items():
+                label.setText("-")
+                set_dot(self.door_dots[name], "unset")
         # the plugin adds operations while loading; paused or unloading
         # it cannot
         can_start = state.get("state") in STARTABLE + ("LOADING",)

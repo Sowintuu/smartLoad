@@ -23,6 +23,7 @@ typedef struct sl_ground_options {
     int departure_chocks;  /* chocks off when the parking brake is set */
     int remove_on_beacon;  /* chocks and GPU off when the beacon goes on */
     int session_start;     /* chocks and GPU on when starting at a gate */
+    int loaded_chocks;     /* loading complete: chocks on, brake released */
 } sl_ground_options;
 
 typedef enum sl_ground_kind {
@@ -47,6 +48,7 @@ typedef struct sl_ground {
     int last_beacon;
     int last_ext_pwr;       /* -1 unknown */
     int chocks_wait_brake;  /* chocks removal waits for the parking brake */
+    int release_brake;      /* release the parking brake once chocked */
     int changed;            /* items changed; caller writes, then clears */
     sl_rng rng;
     sl_event_cb on_event;
@@ -62,6 +64,8 @@ typedef struct sl_ground_inputs {
 
 /* Result bits of sl_ground_step(). */
 #define SL_GROUND_DEBOARD_NOW 1
+/* Chocks are in place after loading: release the parking brake. */
+#define SL_GROUND_RELEASE_BRAKE 2
 
 void sl_ground_default_options(sl_ground_options *opt);
 

@@ -115,6 +115,20 @@ when you place chocks / connect the GPU there. An export of the
 `AirbusFBW/` and `toliss_airbus/` datarefs (DataRefTool can export) is the
 most useful input for M4.
 
+## 7. Small items O-11, O-12, O-14, O-16 (2026-10-27)
+
+| # | Check | Expected |
+|---|---|---|
+| 7.1 | Dataref probe on a Laminar aircraft | `sim/cockpit2/switches/fasten_seat_belts` found (else note the right name, O-11) |
+| 7.2 | Generic: seat belt switch OFF / AUTO / ON, value in DataRefTool | 0 / 1 / 2 (AUTO and ON count as "on") |
+| 7.3 | ToLiss A319: pax on board, add fuel, seat belt signs ON | log "switch the seat belt signs off" once, fuel row "Seat belt signs on!", fuelling continues |
+| 7.4 | Same, signs OFF | warning gone |
+| 7.5 | ToLiss A319: loading complete, chocks in place | parking brake lever moves to OFF (command `toliss_airbus/park_brake_release`), log "parking brake released", aircraft does not roll |
+| 7.6 | Laminar A330: same | X-Plane parking brake released, aircraft stays on the chocks |
+| 7.7 | Set the parking brake again | chocks removed after 10–30 s |
+| 7.8 | Quit X-Plane, open the window | Options show the last values greyed out with the note; Other tab usable |
+| 7.9 | Dots | chocks/GPU/doors green when set, orange while moving, grey otherwise |
+
 ## Results
 
 ### Session 1 – 2026-10-25, X-Plane 12.4.3, Laminar A330-300 at EDDH gate 06

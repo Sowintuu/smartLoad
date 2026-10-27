@@ -55,6 +55,7 @@ static void print_help(void)
           "  ground 0|1    in the air / on the ground\n"
           "  brake 0|1     parking brake\n"
           "  beacon 0|1    beacon light\n"
+          "  belts 0|1     seat belt signs\n"
           "  pause 0|1     simulator pause\n"
           "  fuel <kg>     set the fuel of every tank (fuel burn)\n"
           "  extpwr 0|1    EXT PWR switch in the cockpit (generic: gpu_on)\n"
@@ -155,6 +156,9 @@ static void run_command(sl_sim_mock *mock, sl_app *app, char *line)
                         (float)value);
     } else if (strcmp(cmd, "brake") == 0 && n == 2) {
         sl_sim_mock_set(mock, "sim/flightmodel/controls/parkbrake", 0,
+                        (float)value);
+    } else if (strcmp(cmd, "belts") == 0 && n == 2) {
+        sl_sim_mock_set(mock, "sim/cockpit2/switches/fasten_seat_belts", 0,
                         (float)value);
     } else if (strcmp(cmd, "beacon") == 0 && n == 2) {
         sl_sim_mock_set(mock, "sim/cockpit2/switches/beacon_on", 0,

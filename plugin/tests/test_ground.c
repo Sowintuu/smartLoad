@@ -37,7 +37,7 @@ static int count(const events *ev, const char *code)
     return n;
 }
 
-static const sl_phase k_parked = {1, 0.0, 0, 1, 0, 1};
+static const sl_phase k_parked = {1, 0.0, 0, 1, 0, 1, 0};
 
 static void make_ground(sl_ground *g, events *ev, sl_state state)
 {
@@ -209,7 +209,7 @@ static void test_arrival(void)
 {
     sl_ground g;
     events ev;
-    sl_phase flying = {0, 100.0, 1, 0, 1, 0};
+    sl_phase flying = {0, 100.0, 1, 0, 1, 0, 0};
     sl_ground_inputs in;
     int result;
 
@@ -257,8 +257,70 @@ static void test_arrival(void)
     CHECK(result & SL_GROUND_DEBOARD_NOW);
 }
 
+static void test_loaded_chocks_brake(void)
+{
+    sl_ground g;
+    events ev;
+    sl_ground_inputs in;
+    int result;
+
+    /* Chocks already in place: brake released right after loading. */
+    make_ground(&g, &ev, SL_STATE_IDLE);
+    in = inputs(SL_STATE_LOADING, k_parked, 1);
+    CHECK(!(run(&g, &in, 1.0) & SL_GROUND_RELEASE_BRAKE));
+    in.state = SL_STATE_LOADED;
+    CHECK(sl_ground_step(&g, 0.1, &in) & SL_GROUND_RELEASE_BRAKE);
+    CHECK(count(&ev, "BRAKE_RELEASED") == 1);
+    in.phase.parking_brake = 0;
+    in.phase.brake_holds = 0;
+    CHECK(!(run(&g, &in, 5.0) & SL_GROUND_RELEASE_BRAKE)); /* only once */
+
+    /* No chocks yet: placed after 10-30 s, then the brake is released. */
+    make_ground(&g, &ev, SL_STATE_IDLE);
+    sl_ground_set(&g, SL_GROUND_CHOCKS, 0);
+    in = inputs(SL_STATE_LOADING, k_parked, 1);
+    run(&g, &in, 1.0);
+    in.state = SL_STATE_LOADED;
+    result = run(&g, &in, 9.0);
+    CHECK(!g.items[SL_GROUND_CHOCKS].on);
+    CHECK(!(result & SL_GROUND_RELEASE_BRAKE));
+    result = run(&g, &in, 22.0);
+    CHECK(g.items[SL_GROUND_CHOCKS].on);
+    CHECK(result & SL_GROUND_RELEASE_BRAKE);
+
+    /* Brake already released: nothing to do. */
+    make_ground(&g, &ev, SL_STATE_IDLE);
+    in = inputs(SL_STATE_LOADING, k_parked, 1);
+    in.phase.parking_brake = 0;
+    run(&g, &in, 1.0);
+    in.state = SL_STATE_LOADED;
+    CHECK(!(run(&g, &in, 5.0) & SL_GROUND_RELEASE_BRAKE));
+    CHECK(count(&ev, "BRAKE_RELEASED") == 0);
+
+    /* Option off: no chocks placed, brake stays. */
+    make_ground(&g, &ev, SL_STATE_IDLE);
+    g.opt.loaded_chocks = 0;
+    sl_ground_set(&g, SL_GROUND_CHOCKS, 0);
+    in = inputs(SL_STATE_LOADING, k_parked, 1);
+    run(&g, &in, 1.0);
+    in.state = SL_STATE_LOADED;
+    CHECK(!(run(&g, &in, 60.0) & SL_GROUND_RELEASE_BRAKE));
+    CHECK(!g.items[SL_GROUND_CHOCKS].on);
+
+    /* Beacon on while the crew is still coming: no brake release. */
+    make_ground(&g, &ev, SL_STATE_IDLE);
+    sl_ground_set(&g, SL_GROUND_CHOCKS, 0);
+    in = inputs(SL_STATE_LOADING, k_parked, 1);
+    run(&g, &in, 1.0);
+    in.state = SL_STATE_LOADED;
+    run(&g, &in, 1.0);
+    in.phase.beacon = 1;
+    CHECK(!(run(&g, &in, 60.0) & SL_GROUND_RELEASE_BRAKE));
+}
+
 void test_ground(void)
 {
+    test_loaded_chocks_brake();
     test_session_and_manual();
     test_departure_rules();
     test_chocks_wait_for_brake();

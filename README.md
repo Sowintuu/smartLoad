@@ -75,7 +75,7 @@ change the simulated aircraft:
 | `depart` | engines running, beacon on, parking brake released |
 | `arrive` | on ground, stopped, parking brake set, engines and beacon off |
 | `gs <kt>` | ground speed (loading pauses while moving) |
-| `engines 0\|1`, `brake 0\|1`, `beacon 0\|1`, `ground 0\|1` | single inputs |
+| `engines 0\|1`, `brake 0\|1`, `beacon 0\|1`, `ground 0\|1`, `belts 0\|1` | single inputs (`belts` = seat belt signs) |
 | `pause 0\|1` | simulator pause |
 | `fuel <kg>` | fuel of every tank (fuel burn) |
 | `extpwr 0\|1` | EXT PWR switch in the cockpit (generic aircraft: `gpu_on`) |

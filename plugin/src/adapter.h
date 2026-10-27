@@ -46,6 +46,9 @@ struct sl_adapter {
                            const sl_load *known, double pax_weight_kg,
                            double bag_weight_kg, int fuel_active,
                            sl_load *out);
+    /* Optional: releases the parking brake. 0 = done, -1 = not
+     * supported. */
+    int (*release_parking_brake)(sl_adapter *ad);
     /* Shows chocks / GPU in the aircraft. 0 = done, -1 = not supported. */
     int (*set_chocks)(sl_adapter *ad, int on);
     int (*set_gpu)(sl_adapter *ad, int on);
