@@ -28,8 +28,13 @@ protocol, milestones and open points).
 - Small items O-11 (seat belt warning while fuelling), O-12 (chocks +
   parking brake release when loaded), O-13 (labels), O-14 (options offline,
   read-only), O-16 (status dots) done 2026-10-27 with unit/e2e tests; the
-  new datarefs need a sim check (TESTPLAN part 7). Next: M6 (packaging,
-  release), then O-17.
+  new datarefs need a sim check (TESTPLAN part 7).
+- M6 packaging/release done 2026-10-27: `VERSION` file (0.1.0, kept equal to
+  `ui/smartload_ui/__version__`), `CHANGELOG.md`, `.github/workflows/
+  release.yml` (tag `vX.Y.Z` → draft pre-release with plugin zip for all OS,
+  UI apps, wheel), procedure in `docs/RELEASING.md`. Versions stay < 1.0
+  until the user has tested everything. Next: tag v0.1.0 when the user
+  says so, then O-17.
 
 ## Working with the simulator
 

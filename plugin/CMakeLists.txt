@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 cmake_minimum_required(VERSION 3.20)
-project(smartLoad VERSION 0.1.0 LANGUAGES C)
+# The version lives in the repository's VERSION file (also used by the UI
+# and the release workflow, see scripts/release/check_version.py).
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION" SL_VERSION_FILE LIMIT_COUNT 1)
+project(smartLoad VERSION ${SL_VERSION_FILE} LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)

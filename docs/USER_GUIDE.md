@@ -9,13 +9,26 @@ from a small control window. The full technical description is in
 
 ## Installation
 
-1. Plugin (Linux): `scripts/install_linux.sh "/path/to/X-Plane 12"` builds,
-   tests and installs it to `X-Plane 12/Resources/plugins/smartLoad/`.
-   Windows and macOS builds come from the CI (GitHub Actions artifacts):
-   copy the `smartLoad` folder into `Resources/plugins/`.
-2. Control window: `cd ui && python3 -m venv .venv && . .venv/bin/activate
-   && pip install -e .`, then start it with `smartload-ui`.
-3. Start X-Plane and load a flight. The window shows "Connected to
+From a release (GitHub → Releases):
+
+1. Plugin: unpack `smartLoad-<version>-plugin.zip` into
+   `X-Plane 12/Resources/plugins/` – you get `plugins/smartLoad/` with the
+   plugin for Linux, Windows and macOS. Your settings (`smartLoad.json`)
+   survive an update.
+2. Control window: unpack the app for your system and start it
+   (`smartLoad-UI/smartLoad-UI`, `smartLoad-UI\smartLoad-UI.exe` or
+   `smartLoad-UI.app`). The apps are not signed: Windows asks via "More
+   info → Run anyway", macOS via right-click → Open the first time. Or
+   install the wheel with Python 3.10+: `pip install
+   smartload_ui-<version>-py3-none-any.whl`, then `smartload-ui`.
+
+From source (Linux): `scripts/install_linux.sh "/path/to/X-Plane 12"`
+builds, tests and installs the plugin; the control window with
+`cd ui && python3 -m venv .venv && . .venv/bin/activate && pip install -e .`
+and `smartload-ui`.
+
+Then:
+- Start X-Plane and load a flight. The window shows "Connected to
    smartLoad …" and the aircraft. (In X-Plane's main menu the plugin does
    not answer yet – that is normal.)
 

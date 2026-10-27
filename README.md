@@ -26,9 +26,17 @@ builds come from the CI (M6, not yet tested in X-Plane).
 | `ui/` | Control window (Python, PySide6) – see [ui/README.md](ui/README.md) |
 | `profiles/` | Aircraft profiles (JSON) |
 | `scripts/` | Install helper; `scripts/sim/` helpers for testing with a running X-Plane (Web API) |
-| `.github/workflows/` | CI: Linux build + tests, Windows and macOS builds |
+| `.github/workflows/` | CI (Linux build + tests, Windows and macOS builds) and release |
 
-## Quick start (Linux)
+## Download
+
+Releases are on the GitHub **Releases** page: the plugin for Linux,
+Windows and macOS in one zip (unpack into `X-Plane 12/Resources/plugins/`)
+and the control window as app for Linux, Windows and macOS (Apple silicon)
+or as Python wheel. Versions below 1.0 are test versions. How a release is
+made: [docs/RELEASING.md](docs/RELEASING.md).
+
+## Quick start from source (Linux)
 
 ```sh
 scripts/install_linux.sh "/path/to/X-Plane 12"   # build, test, install

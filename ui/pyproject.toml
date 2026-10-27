@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "smartload-ui"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Control window for the smartLoad X-Plane 12 plugin"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -16,6 +16,10 @@ dev = ["pytest>=7", "flake8>=6"]
 
 [project.scripts]
 smartload-ui = "smartload_ui.app:main"
+
+[tool.setuptools.dynamic]
+# Kept equal to the repository's VERSION file (scripts/release/check_version.py)
+version = { attr = "smartload_ui.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["smartload_ui*"]

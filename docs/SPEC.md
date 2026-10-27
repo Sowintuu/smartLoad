@@ -1402,11 +1402,19 @@ and are not built on Windows yet. Job `macos` (macos-14): universal
 plugin folder as artifact. The Windows/macOS code was written without a
 local compiler (2026-10-25): the first CI run is its first build.
 
-Still planned:
+Every CI build also checks that `VERSION` and the UI's `__version__`
+agree (`scripts/release/check_version.py`). CI can be called by other
+workflows (`workflow_call`).
 
-| Job | Runner | Steps |
-|---|---|---|
-| `release` | on tag `v*` | zip `smartLoad/` (all platforms + profiles) and the UI package, attach to a GitHub release |
+**Release** (`.github/workflows/release.yml`, 2026-10-27, M6): on a tag
+`vX.Y.Z` that matches `VERSION` – full CI, control window as PyInstaller
+apps (Linux x64, Windows x64, macOS arm64) and as wheel/sdist, the three
+plugin builds merged into one `smartLoad-X.Y.Z-plugin.zip`, checksums;
+creates a **draft** GitHub release (pre-release below 1.0) with the text
+from `CHANGELOG.md`. Run by hand it builds everything without a release
+(artifact `release-preview-…`). Procedure: `docs/RELEASING.md`. Version
+scheme: semantic versioning, first release 0.1.0; below 1.0 until the
+author has tested everything.
 
 ### 16.2 Test session with X-Plane (later)
 
@@ -1439,7 +1447,7 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | M5 | Expert view (zones, holds, doors), doors control, distribution modes, payload stations, CG, external change detection. | done (sim-verified on the ToLiss A319, 2026-10-25) |
 | M5b | Expert extras: bulk/ULD rates, per-door rates, fuel density/litres, single operations, seed, adapter override, raw phase inputs (no-shows dropped). | done (unit/e2e tests) |
 | T1 | **Test session with X-Plane** (Linux), fix datarefs and tuning. | done 2026-10-25 (TESTPLAN results) |
-| M6 | Windows and macOS builds, CI, packaging, README/user guide, first public release (GPL). | CI (Linux, Windows, macOS) and Windows port (Winsock) written, unverified until the first CI run; packaging, guide, release open |
+| M6 | Windows and macOS builds, CI, packaging, README/user guide, first public release (GPL). | CI green on Linux, Windows, macOS; release workflow and packaging done 2026-10-27 (0.1.0 not tagged yet); Windows/macOS builds not yet tested in X-Plane |
 
 ---
 
@@ -1453,7 +1461,7 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | O-4 | Chocks removal rule | Parking brake transition + beacon rule (8.3) to be checked in practice. |
 | O-5 | CG / %MAC | ToLiss: `AirbusFBW/CGLocationPercent`, sent as `cg_mac_pct` in the state (M5). Generic: open – needs LEMAC and MAC length in X-Plane coordinates (`acf_cgZ_original` + `cgz_ref_to_default`), which profile authors can hardly provide. |
 | O-6 | Start of UI from plugin | Launching the Python UI from the X-Plane menu (nice to have). |
-| O-7 | UI packaging | pip install for v1; standalone executables later. |
+| O-7 | UI packaging | Done 2026-10-27: PyInstaller apps (Linux, Windows, macOS arm64, unsigned) and wheel. Open: signing/notarising, Intel Mac app, smaller app (Qt modules not used, ~170 MB unpacked). |
 | O-8 | Generic datarefs | All names in 8.1 and 9.3 (incl. `acf_tank_X`, `ENGN_running`) to be verified in T1. |
 | O-9 | UI layout | Done 2026-10-26: tabs + Options window (12.2). |
 | O-10 | Always on top under Wayland (v1.1) | KWin ignores Qt's stay-on-top hint for Wayland windows (tested 2026-10-26, KDE Plasma): the option has no effect there. Workarounds today: KDE "Keep Above Others" (Alt+F3) / window rule, or `QT_QPA_PLATFORM=xcb`. Works on X11, Windows, macOS (to verify). |

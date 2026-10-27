@@ -7,12 +7,16 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:  # the release workflow runs the full CI first
 
 jobs:
   linux:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+
+      - name: Versions agree
+        run: python3 scripts/release/check_version.py
 
       # The unpacked SDK is cached (caching only FetchContent's download
       # left the source folder empty on a cache hit).
@@ -66,7 +70,7 @@ jobs:
 
       - name: Lint (flake8)
         working-directory: ui
-        run: python -m flake8 smartload_ui tests tools ../scripts/sim
+        run: python -m flake8 smartload_ui tests tools packaging ../scripts/sim ../scripts/release
 
       - name: UI tests
         working-directory: ui
