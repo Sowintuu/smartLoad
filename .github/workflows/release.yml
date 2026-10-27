@@ -74,6 +74,11 @@ jobs:
       - name: Package (Linux)
         if: runner.os == 'Linux'
         run: |
+          # Qt needs these system libraries to start (desktops have them)
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 \
+            libglib2.0-0
           dist/smartLoad-UI/smartLoad-UI --version
           cp LICENSE dist/smartLoad-UI/
           tar -C dist -czf "smartLoad-UI-$VERSION-${{ matrix.platform }}.tar.gz" smartLoad-UI

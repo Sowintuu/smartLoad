@@ -47,4 +47,5 @@ The version lives in two places, kept equal by
 The apps are not signed or notarised (Windows SmartScreen and macOS
 Gatekeeper warn on the first start). PyInstaller is pinned in
 `release.yml`; the Linux app needs a glibc at least as new as the runner's
-(Ubuntu 24.04).
+(Ubuntu 24.04) and the usual desktop libraries Qt uses (`libEGL`, `libGL`,
+`libxkbcommon`, `libfontconfig`, `libdbus`), present on normal desktops.
