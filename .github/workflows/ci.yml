@@ -14,14 +14,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Cache X-Plane SDK download
+      # The unpacked SDK is cached (caching only FetchContent's download
+      # left the source folder empty on a cache hit).
+      - name: Cache X-Plane SDK
         uses: actions/cache@v4
         with:
-          path: plugin/build/_deps/xpsdk-subbuild/xpsdk-populate-prefix/src
-          key: xpsdk-411
+          path: xpsdk
+          key: xpsdk-411-unpacked
+
+      - name: Download X-Plane SDK
+        run: |
+          if [ ! -f xpsdk/SDK/CHeaders/XPLM/XPLMDefs.h ]; then
+            curl -fsSL https://developer.x-plane.com/wp-content/plugins/code-sample-generation/sdk_zip_files/XPSDK411.zip -o xpsdk.zip
+            mkdir -p xpsdk
+            unzip -q xpsdk.zip -d xpsdk
+            rm xpsdk.zip
+          fi
 
       - name: Configure
-        run: cmake -S plugin -B plugin/build -DCMAKE_BUILD_TYPE=Release
+        run: |
+          cmake -S plugin -B plugin/build -DCMAKE_BUILD_TYPE=Release \
+                -DXPSDK_DIR="$PWD/xpsdk/SDK"
 
       - name: Build
         run: cmake --build plugin/build --parallel
