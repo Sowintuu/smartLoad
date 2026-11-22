@@ -136,6 +136,34 @@ def ground_dot(on, pending):
     return "set" if on else "unset"
 
 
+def jetway_dot(ground):
+    """Dot kind for the jetway: docked, moving / requested, retracted."""
+    status = ground.get("jetway_status")
+    if ground.get("jetway_pending") in ("on", "off") or status == "moving":
+        return "moving"
+    if status == "docked" or (status == "unknown" and ground.get("jetway")):
+        return "set"
+    return "unset"
+
+
+def jetway_text(ground):
+    """Status text of the jetway from the plugin's ground state."""
+    on = bool(ground.get("jetway"))
+    status = ground.get("jetway_status")
+    pending = ground.get("jetway_pending")
+    if ground.get("deboard_wait_jetway"):
+        return "Deboarding waits for the jetway"
+    if pending == "on":
+        return "Jetway requested..."
+    if pending == "off":
+        return "Jetway retracts soon..."
+    if status == "moving":
+        return "Jetway docking..." if on else "Jetway retracting..."
+    if status == "none":
+        return "No jetway at this stand"
+    return "Jetway docked" if on else "Jetway retracted"
+
+
 def door_dot(text):
     """Dot kind for a door from its text ('open', 'opening', ...)."""
     return {"open": "set", "opening": "moving",

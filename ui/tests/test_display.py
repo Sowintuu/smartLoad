@@ -82,3 +82,27 @@ def test_dots():
     assert display.door_dot("closing") == "moving"
     assert display.door_dot("closed") == "unset"
     assert display.door_dot("unknown") == "unset"
+
+
+def test_jetway():
+    ground = {"jetway": True, "jetway_pending": None,
+              "jetway_status": "moving"}
+    assert display.jetway_dot(ground) == "moving"
+    assert display.jetway_text(ground) == "Jetway docking..."
+    ground["jetway_status"] = "docked"
+    assert display.jetway_dot(ground) == "set"
+    assert display.jetway_text(ground) == "Jetway docked"
+    ground["deboard_wait_jetway"] = True
+    assert display.jetway_text(ground) == "Deboarding waits for the jetway"
+    ground = {"jetway": False, "jetway_pending": "on",
+              "jetway_status": "retracted"}
+    assert display.jetway_dot(ground) == "moving"
+    assert display.jetway_text(ground) == "Jetway requested..."
+    ground["jetway_pending"] = None
+    assert display.jetway_dot(ground) == "unset"
+    assert display.jetway_text(ground) == "Jetway retracted"
+    ground["jetway_status"] = "none"
+    assert display.jetway_text(ground) == "No jetway at this stand"
+    # No status from the sim: smartLoad's own state counts.
+    assert display.jetway_dot({"jetway": True,
+                               "jetway_status": "unknown"}) == "set"

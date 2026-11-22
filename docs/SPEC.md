@@ -23,8 +23,9 @@ The user enters a loadsheet (passengers, cargo, fuel) by hand or imports it
 from **SimBrief**. smartLoad then changes the aircraft weights step by step
 over a realistic period of time.
 
-In addition, smartLoad handles **chocks** and **ground power (GPU)**
-automatically on arrival and departure, where the aircraft supports it.
+In addition, smartLoad handles **chocks**, **ground power (GPU)** and the
+**jetway** (X-Plane 12 jetways, openSAM) automatically on arrival and
+departure, where the aircraft and the scenery support it.
 
 Priority aircraft are the **ToLiss A319** and **ToLiss A340-600**. All other
 ToLiss aircraft should work through the same adapter. Every other aircraft is
@@ -40,15 +41,19 @@ and through optional aircraft profiles.
 - Selectable time factor (1×, 2×, 5×, 10×, instant).
 - Three interface detail levels (Simple / Standard / Expert).
 - SimBrief import by Pilot ID (username as an alternative).
-- Automatic arrival / departure handling (chocks, GPU, deboarding).
+- Automatic arrival / departure handling (chocks, GPU, jetway,
+  deboarding).
 - ToLiss adapter and generic adapter, plus JSON aircraft profiles.
 - Units: kg (default) or lbs, switchable in the UI.
 
 ### 1.2 Out of scope (v1)
 
-- 3D visuals (passengers, fuel truck, loaders, jetways).
+- 3D visuals (passengers, fuel truck, loaders).
 - Sounds and cabin announcements.
-- Integration with SAM, BetterPushback, AutoGate or XP12 ground services.
+- Integration with the original Stairport SAM plugin (no documented
+  command or dataref for docking, 8.7), BetterPushback (O-15) or AutoGate.
+  X-Plane 12's own ground services (chocks, GPU, jetways) and openSAM are
+  used (8.6, 8.7).
 - Payment/economy simulation, passenger satisfaction etc.
 
 These are kept in mind so that the architecture does not block them later
@@ -215,7 +220,8 @@ Profiles can also be placed in the aircraft folder as
 | `engine` | Time-based simulation of all operations (section 7). |
 | `turn` | Turnaround state machine incl. departure/arrival detection (sections 6, 8.2). |
 | `phase` | Flight-phase inputs (on ground, ground speed, engines, brake, beacon). |
-| `ground` | (M3) Chocks and GPU logic (section 8). |
+| `ground` | (M3) Chocks, GPU and jetway rules (section 8). |
+| `jetway` | (M7) Jetway providers: X-Plane 12 toggle or openSAM commands and status (8.7). |
 | `net` | TCP server, framing, client management. |
 | `config` | Plugin settings (port, LAN access, loading options). |
 | `log` | Logging to `Log.txt` (prefix `smartLoad:`) and `smartLoad.log`, with levels. |
@@ -256,6 +262,7 @@ X-Plane commands (bindable to keys/joystick buttons):
 | `smartLoad/instant` | Finish all running operations instantly |
 | `smartLoad/chocks_toggle` | Place/remove chocks |
 | `smartLoad/gpu_toggle` | Connect/disconnect GPU |
+| `smartLoad/jetway_toggle` | Dock/undock the jetway (8.7) |
 | `smartLoad/ready_for_departure` | Enable the departure rules before loading is complete |
 
 ### 5.5 Plugin datarefs (published by smartLoad)
@@ -273,6 +280,7 @@ state, smartLoad publishes read-only datarefs:
 | `smartLoad/progress` | float | Mean progress of the requested operations 0…1 (1 in LOADED) |
 | `smartLoad/chocks` | int | 0/1 |
 | `smartLoad/gpu` | int | 0/1 |
+| `smartLoad/jetway` | int | 0/1 (1 = docked or docking) |
 
 The datarefs are announced to DataRefEditor and DataRefTool when present.
 
@@ -555,7 +563,7 @@ the A319), cargo FWD, AFT; modes 0 close, 1 auto, 2 open.
   Laminar A330: 0 L1, 1 R1, 2 L2, 3 R2, 4 L3, 5 R3, 6/7 L4/R4 presumed,
   8 forward cargo, 9 aft cargo, 10 bulk, 11 cockpit door).
 
-## 8. Ground services: chocks and GPU
+## 8. Ground services: chocks, GPU and jetway
 
 ### 8.1 Phase detection inputs
 
@@ -678,6 +686,60 @@ If the commands are missing, chocks / GPU exist only in smartLoad (UI,
 aircraft-specific datarefs. The `aircraft` message tells the UI whether
 chocks / GPU are visible in the aircraft (`capabilities.chocks_visible`,
 `capabilities.gpu_visible`).
+
+### 8.7 Jetway
+
+Added 2026-11-22 (branch `feature/jetways`). The jetway belongs to the
+scenery, not to the aircraft, so it is handled by its own module (`jetway`)
+next to the adapters.
+
+**Providers** (looked up at every aircraft setup, because other plugins
+create their commands when they start):
+
+| Provider | Control | Status |
+|---|---|---|
+| openSAM (preferred when found) | commands `openSAM/dock_jwy`, `openSAM/undock_jwy`; openSAM operates SAM and X-Plane 12 jetways | `opensam/jetway/status`: 0 no jetway at the stand, 1 available, 2 docked, −1 moving or cannot dock |
+| X-Plane 12 | toggle command `sim/ground_ops/jetway` (docks to the dock ports of the .acf) | none: `sim/graphics/animation/jetways/*` are only valid while X-Plane draws the jetway objects. smartLoad keeps its own state and sends the toggle only when it changes (like the GPU, 8.6); the motion is assumed to take 45 s (to verify) |
+| none | – | – |
+
+The original Stairport SAM plugin has no documented command or dataref for
+docking (in its auto mode it docks by itself), so it is not supported;
+openSAM replaces it.
+
+**Automatic rules** (real procedure: the jetway docks once the engines are
+off and the beacon is off; the cabin crew opens the door once the canopy is
+down; boarding complete → doors closed → jetway retracted → beacon on →
+pushback):
+
+- **Session start** at a gate (option `session_start_ground_services`):
+  the jetway docks at once.
+- **Arrival** (option `arrival_jetway`, default on): the jetway docks
+  30–90 s (ground crew time) after the arrival rule (8.2).
+- **Deboarding waits for the jetway:** automatic deboarding (8.2) waits
+  while the jetway is requested or docking (`deboard_wait_jetway`). A
+  jetway that cannot dock ends the wait (openSAM: no jetway at the stand
+  after 20 s → `JETWAY_NONE`; not docked after 120 s → `JETWAY_FAILED`,
+  undock sent). **Deboard** (button, command) always starts at once.
+- **Passengers do not cross a moving jetway:** while the jetway moves,
+  pax doors that are not open yet stay closed, and the pax operation is
+  blocked ("waiting for jetway"). Not with the instant time factor.
+- **Departure** (option `departure_jetway`, default on): when the
+  departure rules are armed (`LOADED` or **Ready for departure**), boarding
+  is not pending and all pax doors are closed (wanted closed and open ratio
+  ≤ 0.05; aircraft without door control: boarding done is enough), the
+  jetway retracts after 60–120 s. Once per state; a manual change
+  overrides the rule until the next state change (8.4).
+- **Beacon on** (option `remove_on_beacon`): retracted with chocks and GPU.
+- **Departed** (engines running / moving): retracted at once with the
+  warning `GROUND_REMOVED`.
+- **External changes** (openSAM): a jetway docked or retracted from
+  openSAM's own menu is taken over while no smartLoad request is under way.
+- A new flight starts with the jetway retracted; setting up the aircraft
+  again in the same flight (menu, adapter override) keeps it docked.
+
+Manual: button **Dock jetway / Undock jetway** (Load tab), menu item and
+command `smartLoad/jetway_toggle`, request `ground {jetway: bool}` (error
+`no_jetway` without a provider).
 
 ---
 
@@ -996,7 +1058,7 @@ named. Unit conversion is done only in the UI.
 | `set_time_factor` | `{factor: 1\|2\|5\|10\|0}` | `0` = instant. |
 | `get_options` | – | Request `options`. |
 | `set_options` | same structure as `options` (only changed fields) | Sequencing, safety options, rates; saved in `smartLoad.json`. |
-| `ground` | `{chocks?: bool, gpu?: bool}` | Manual chocks/GPU, at once. Placing needs the aircraft on the ground. |
+| `ground` | `{chocks?: bool, gpu?: bool, jetway?: bool}` | Manual chocks/GPU/jetway, at once. Placing needs the aircraft on the ground; the jetway needs a provider (8.7, else `no_jetway`). |
 | `ready_for_departure` | – | Enable departure rules (not in `DEPARTED`/`UNLOADING`). |
 | `probe` | – | Run dataref probe, reply `probe_result`. |
 | `export_profile` | – | Write profile skeleton for current aircraft, reply `export_result` `{file}` (error `export_failed`). |
@@ -1008,7 +1070,7 @@ named. Unit conversion is done only in the UI.
 | `welcome` | plugin version, protocol version, sim version |
 | `ack` / `error` | reply to a request: `ack {request}`, `error {code, message}`, both with the request `id` |
 | `options` | `{continue_when_paused, loading: {sequence, fuel_with_pax, unload_parallel, pause_fuel_engines_running, boarding_delay_min, fuel_rate_kg_min, empty_payload_on_load, default_pax_weight_kg, default_bag_weight_kg, bags_per_pax}}`; sent after `welcome` and after every change |
-| `aircraft` | identity, adapter name, `profile` (`{id, name, status, file}` or null), limits incl. `mlw_kg`, capabilities (chocks, gpu, per-zone pax, per-hold cargo, …), limits, tanks, zones, holds, doors |
+| `aircraft` | identity, adapter name, `profile` (`{id, name, status, file}` or null), limits incl. `mlw_kg`, capabilities (chocks, gpu, `jetway` bool and `jetway_provider` `native`/`opensam`/`none`, per-zone pax, per-hold cargo, …), limits, tanks, zones, holds, doors |
 | `state` | overall state, operations (state, progress, ETA, blocked reason), current vs. target load per zone/hold/tank, weights of current and target load, effective limits, chocks, gpu, time factor, phase inputs (on ground, GS, park brake, engines, beacon) |
 | `event` | `{level: info\|warning\|error, code, message, time}` e.g. `BOARDING_COMPLETE`, `FUEL_COMPLETE`, `LIMIT_MZFW`, `EXTERNAL_CHANGE`, `ARRIVED`, `CHOCKS_ON` |
 | `probe_result` | `{adapter, missing, items: [{name, kind: dataref\|command, found, type, writable, value}]}` |
@@ -1043,6 +1105,8 @@ After `hello` the plugin sends `welcome`, `options`, `aircraft` and `state`.
               "exceeded": ["MZFW"] },
   "ground": { "chocks": true, "chocks_pending": null, "gpu": false,
               "gpu_pending": "on", "ext_pwr": false,
+              "jetway": true, "jetway_pending": null,
+              "jetway_status": "docked", "deboard_wait_jetway": false,
               "chocks_wait_brake": false,
               "departure_armed": false, "ready_for_departure": false,
               "deboard_in_s": 45 },
@@ -1066,7 +1130,8 @@ Event codes (M1): `LOADING_STARTED`, `LOADING_COMPLETE`, `LOADING_ABORTED`,
 `CHOCKS_WAIT_BRAKE`,
 `GPU_CONNECTED`, `GPU_DISCONNECTED`, `GROUND_REMOVED`,
 `READY_FOR_DEPARTURE`, `COMMAND_FAILED`, `BRAKE_RELEASED` (8.3a),
-`FUEL_SEAT_BELTS` (7.6).
+`FUEL_SEAT_BELTS` (7.6), `JETWAY_DOCK`, `JETWAY_UNDOCK`, `JETWAY_NONE`,
+`JETWAY_FAILED` (8.7).
 
 `ops.*.warning` is a text for the crew while the operation continues
 (today only `ops.fuel.warning = "seat belt signs on"`, 7.6), `null`
@@ -1075,12 +1140,16 @@ otherwise.
 `ground.*_pending` is `"on"`/`"off"` while the ground crew is on its way;
 `ext_pwr` is the cockpit switch (`null` = unknown); `deboard_in_s` counts
 down to automatic deboarding (real seconds, `null` if not armed).
+`jetway` is smartLoad's request (docked or docking), `jetway_status` what
+the provider shows: `docked`, `moving`, `retracted`, `none` (no jetway at
+the stand, openSAM) or `unknown` (no provider); `deboard_wait_jetway` is
+true while automatic deboarding waits for the jetway (8.7).
 
 Error codes: `bad_json`, `bad_message`, `hello_required`,
 `protocol_unsupported`, `unknown_type`, `not_implemented`, `bad_value`,
 `too_many_clients`, `aircraft_not_supported`, `no_loadsheet`,
 `not_on_ground`, `aircraft_departed`, `busy_unloading`, `nothing_to_unload`,
-`invalid_state`, `limit_exceeded`.
+`invalid_state`, `limit_exceeded`, `no_jetway`.
 
 ### 11.5 Loadsheet object
 
@@ -1177,7 +1246,8 @@ shows a function; where it sits follows this layout.
   selector.
 - One progress bar per area (pax, cargo, fuel) and overall ETA.
 - Chocks/GPU status with buttons **Place/Remove chocks** and
-  **Connect/Disconnect GPU**.
+  **Connect/Disconnect GPU**; jetway status with **Dock/Undock jetway**
+  (only when a provider exists, 8.7), each with a status dot.
 
 **Standard** (adds, M2)
 - Pax weight, bags (count, "auto" = bags per passenger), bag weight, taxi
@@ -1303,7 +1373,9 @@ lb as selected in the UI.
     "departure_chocks": true,
     "remove_on_beacon": true,
     "loaded_chocks_release_brake": true,
-    "session_start_ground_services": true
+    "session_start_ground_services": true,
+    "arrival_jetway": true,
+    "departure_jetway": true
   },
   "loading": {
     "sequence": "realistic",
@@ -1335,7 +1407,8 @@ them across sessions even without the UI.
 
 - 3D objects (fuel truck, belt loaders, stairs, passengers) via XPLM instancing.
 - Sounds / cabin announcements.
-- Integration with XP12 ground services, SAM jetways, BetterPushback.
+- Integration with BetterPushback (O-15); the original Stairport SAM plugin
+  if it ever gets a docking interface (8.7).
 - Web UI served by the plugin (same protocol over WebSocket) for tablets.
 - Saving/restoring state across sim restarts.
 - Catering, water, lavatory service as additional turnaround operations.
@@ -1448,6 +1521,7 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | M5b | Expert extras: bulk/ULD rates, per-door rates, fuel density/litres, single operations, seed, adapter override, raw phase inputs (no-shows dropped). | done (unit/e2e tests) |
 | T1 | **Test session with X-Plane** (Linux), fix datarefs and tuning. | done 2026-10-25 (TESTPLAN results) |
 | M6 | Windows and macOS builds, CI, packaging, README/user guide, first public release (GPL). | CI green on Linux, Windows, macOS; release workflow and packaging done 2026-10-27 (0.1.0 not tagged yet); Windows/macOS builds not yet tested in X-Plane |
+| M7 | Jetway control (8.7): X-Plane 12 jetways and openSAM, automatic rules, UI row and options. | written 2026-11-22 on `feature/jetways` (unit/e2e tests), sim check open (O-18) |
 
 ---
 
@@ -1472,3 +1546,4 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | O-15 | Better Pushback integration (planned for v1.1) | Decision 2026-10-26: integration **without code** – through Better Pushback's X-Plane commands/datarefs only (check them when it is implemented); planned for v1.1 as it is the simpler way. Integrate pushback (e.g. start pushback after departure clearance / ready for departure). License: Better Pushback is CDDL 1.0, generally considered GPL-incompatible, so no code copying into the GPL plugin; integration through its X-Plane commands/datarefs avoids the question. Dual licensing (GPL + CDDL) would be a decision of the author. |
 | O-16 | Status dots for chocks, GPU and doors | Done 2026-10-27: green = placed / connected / open, orange = being placed or removed / door moving, grey = not set (Load tab: chocks, GPU; Cabin & doors tab: each door). |
 | O-17 | Boarding start from the SimBrief off-block time (user, 2026-10-26, v1.1) | Use the planned off-block time from the SimBrief OFP (`times/sched_out`) to suggest when to start boarding, based on the expected loading duration (pax, doors, rates, fuelling, sequence). Optional: start boarding automatically at that time so loading completes on time. Decided 2026-10-26: time reference is an option (real time / sim time, default real time); the reserve between loading complete and off-block is an option, default 10 min (real operations: boarding complete about STD −10 min, final loadsheet, doors closed about STD −5 min, then pushback). |
+| O-18 | Jetway sim check (8.7) | To verify in the sim: `sim/ground_ops/jetway` docks/retracts the stand's jetways as assumed, how long the motion takes (assumed 45 s), whether it needs a door open and what happens at stands without a jetway; X-Plane's own jetways at flight start (retracted?); openSAM status values during docking, timing of `opensam/jetway/status`, multi-door docking (L1 + L2) and the `JETWAY_NONE` / `JETWAY_FAILED` timeouts. |

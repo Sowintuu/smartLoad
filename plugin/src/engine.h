@@ -71,6 +71,9 @@ typedef struct sl_engine_inputs {
     double pax_door_factor;
     int pax_doors_closed;
     int cargo_doors_closed;
+    /* The jetway is moving (docking / retracting, docs/SPEC.md, 8.7):
+     * passengers wait. */
+    int pax_wait_jetway;
 } sl_engine_inputs;
 
 typedef struct sl_engine {
