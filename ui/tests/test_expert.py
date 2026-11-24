@@ -70,6 +70,10 @@ def test_expert_zones_holds_doors(qapp, devhost, tmp_settings):
     view = window.view
     view.fuel_spin.set_kg(3000)
     view.factor_combo.setCurrentIndex(view.factor_combo.findData(1))
+    # The pax doors open once the jetway docked at session start (X-Plane's,
+    # assumed 45 s) is in place.
+    assert wait_until(lambda: (view.state.get("ground") or {}).get(
+        "jetway_status") == "docked", 50)
     view.start_button.click()
     assert wait_until(lambda: (view.state.get("loadsheet") or {}).get(
         "pax_zones") == [10, 20])

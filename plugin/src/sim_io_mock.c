@@ -310,6 +310,10 @@ static void mock_command_once(void *ctx, sl_simcmd cmd)
         sl_sim_mock_set(mock, volts, 0,
                         sl_sim_mock_get(mock, volts, 0) > 0.0f ? 0.0f
                                                                : 115.0f);
+    } else if (strcmp(c->name, "openSAM/dock_jwy") == 0) {
+        sl_sim_mock_set(mock, "opensam/jetway/status", 0, 2.0f);
+    } else if (strcmp(c->name, "openSAM/undock_jwy") == 0) {
+        sl_sim_mock_set(mock, "opensam/jetway/status", 0, 1.0f);
     } else if (strcmp(c->name, "AirbusFBW/SetWeightAndCG") == 0) {
         toliss_set_weight(mock);
     }
@@ -329,6 +333,13 @@ static void define_value(sl_sim_mock *mock, const char *name, float value)
 {
     sl_sim_mock_define(mock, name, 1);
     sl_sim_mock_set(mock, name, 0, value);
+}
+
+void sl_sim_mock_add_opensam(sl_sim_mock *mock)
+{
+    sl_sim_mock_define_command(mock, "openSAM/dock_jwy");
+    sl_sim_mock_define_command(mock, "openSAM/undock_jwy");
+    define_value(mock, "opensam/jetway/status", 1.0f);
 }
 
 static void define_array(sl_sim_mock *mock, const char *name, int size,
@@ -396,6 +407,7 @@ sl_sim_io sl_sim_mock_init(sl_sim_mock *mock)
     sl_sim_mock_define_command(mock, "sim/flight_controls/install_chocks");
     sl_sim_mock_define_command(mock, "sim/flight_controls/remove_chocks");
     sl_sim_mock_define_command(mock, "sim/ground_ops/toggle_gpu_request");
+    sl_sim_mock_define_command(mock, "sim/ground_ops/jetway");
 
     io.ctx = mock;
     io.sim_time = mock_sim_time;

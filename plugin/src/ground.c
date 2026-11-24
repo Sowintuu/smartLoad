@@ -13,19 +13,26 @@
 #define CHOCKS_REMOVE_S 10.0, 30.0
 #define GPU_REMOVE_S 5.0, 15.0
 #define BEACON_REMOVE_S 5.0, 15.0
+/* Jetway operator arrives after engine shutdown; retracts once the doors
+ * are closed and the paperwork is done. */
+#define JETWAY_ARRIVAL_S 30.0, 90.0
+#define JETWAY_REMOVE_S 60.0, 120.0
 
-static const char *const k_on_code[SL_GROUND_COUNT] = {"CHOCKS_ON",
-                                                       "GPU_CONNECTED"};
-static const char *const k_off_code[SL_GROUND_COUNT] = {"CHOCKS_OFF",
-                                                        "GPU_DISCONNECTED"};
-static const char *const k_on_text[SL_GROUND_COUNT] = {"Chocks placed",
-                                                       "GPU connected"};
-static const char *const k_off_text[SL_GROUND_COUNT] = {"Chocks removed",
-                                                        "GPU disconnected"};
+static const char *const k_on_code[SL_GROUND_COUNT] = {
+    "CHOCKS_ON", "GPU_CONNECTED", "JETWAY_DOCK"};
+static const char *const k_off_code[SL_GROUND_COUNT] = {
+    "CHOCKS_OFF", "GPU_DISCONNECTED", "JETWAY_UNDOCK"};
+static const char *const k_on_text[SL_GROUND_COUNT] = {
+    "Chocks placed", "GPU connected", "Jetway docking"};
+static const char *const k_off_text[SL_GROUND_COUNT] = {
+    "Chocks removed", "GPU disconnected", "Jetway retracting"};
 
 const char *sl_ground_kind_name(sl_ground_kind kind)
 {
-    return kind == SL_GROUND_CHOCKS ? "chocks" : "gpu";
+    static const char *const names[SL_GROUND_COUNT] = {"chocks", "gpu",
+                                                       "jetway"};
+
+    return kind < SL_GROUND_COUNT ? names[kind] : "";
 }
 
 void sl_ground_default_options(sl_ground_options *opt)
@@ -39,6 +46,8 @@ void sl_ground_default_options(sl_ground_options *opt)
     opt->remove_on_beacon = 1;
     opt->session_start = 1;
     opt->loaded_chocks = 1;
+    opt->arrival_jetway = 1;
+    opt->departure_jetway = 1;
 }
 
 void sl_ground_init(sl_ground *g, const sl_ground_options *opt,
@@ -120,17 +129,37 @@ void sl_ground_reset(sl_ground *g, sl_state state, const sl_phase *phase)
     g->last_ext_pwr = -1;
     g->chocks_wait_brake = 0;
     g->release_brake = 0;
+    g->jetway_rule_done = 0;
+    g->deboard_wait_jetway = 0;
     g->changed = 1;
     if (state == SL_STATE_IDLE && g->opt.session_start) {
         g->items[SL_GROUND_CHOCKS].on = 1;
         g->items[SL_GROUND_GPU].on = 1;
-        SL_INFO("ground: chocks and GPU in place at session start");
+        g->items[SL_GROUND_JETWAY].on = g->has_jetway;
+        SL_INFO("ground: chocks, GPU%s in place at session start",
+                g->has_jetway ? " and jetway" : "");
     }
 }
 
 void sl_ground_set(sl_ground *g, sl_ground_kind kind, int on)
 {
+    if (kind == SL_GROUND_JETWAY) {
+        /* Manual control wins until the next phase change (8.4). */
+        g->jetway_rule_done = 1;
+    }
     apply(g, kind, on != 0);
+}
+
+void sl_ground_force(sl_ground *g, sl_ground_kind kind, int on)
+{
+    sl_ground_item *item = &g->items[kind];
+
+    item->pending = -1;
+    item->timer = 0.0;
+    if (item->on != (on != 0)) {
+        item->on = on != 0;
+        g->changed = 1;
+    }
 }
 
 void sl_ground_ready(sl_ground *g)
@@ -166,17 +195,21 @@ static void on_state_change(sl_ground *g, sl_state from, sl_state to)
 {
     int k;
 
+    g->jetway_rule_done = 0;
     if (to == SL_STATE_DEPARTED) {
-        /* Nobody drives off with chocks or a GPU cable attached. */
+        /* Nobody drives off with chocks, a GPU cable or a jetway
+         * attached. */
         if (any_on(g)) {
             emit(g, SL_LOG_WARN, "GROUND_REMOVED",
-                 "Aircraft departed: ground crew removed chocks and GPU");
+                 "Aircraft departed: ground crew removed chocks, GPU and "
+                 "jetway");
         }
         for (k = 0; k < SL_GROUND_COUNT; k++) {
             apply(g, (sl_ground_kind)k, 0);
         }
         g->ready = 0;
         g->deboard_timer = -1.0;
+        g->deboard_wait_jetway = 0;
         return;
     }
     if (to == SL_STATE_LOADED && g->opt.loaded_chocks) {
@@ -198,6 +231,11 @@ static void on_state_change(sl_ground *g, sl_state from, sl_state to)
             schedule(g, SL_GROUND_GPU, 1, GPU_ARRIVAL_S);
             g->items[SL_GROUND_GPU].timer += chocks_at;
         }
+        if (g->opt.arrival_jetway && g->has_jetway) {
+            /* Docks once the engines are off and the beacon is off (the
+             * arrival rule), independent of the chocks. */
+            schedule(g, SL_GROUND_JETWAY, 1, JETWAY_ARRIVAL_S);
+        }
         g->deboard_timer = g->opt.auto_deboard ? g->opt.deboard_delay_s
                                                : -1.0;
     }
@@ -206,6 +244,7 @@ static void on_state_change(sl_ground *g, sl_state from, sl_state to)
 int sl_ground_step(sl_ground *g, double dt, const sl_ground_inputs *in)
 {
     const sl_phase *ph = &in->phase;
+    int jetway_was_on = g->items[SL_GROUND_JETWAY].on;
     int result = 0;
     int k;
 
@@ -221,6 +260,14 @@ int sl_ground_step(sl_ground *g, double dt, const sl_ground_inputs *in)
         if (g->opt.departure_gpu && in->ext_pwr == 0
             && g->last_ext_pwr == 1) {
             schedule(g, SL_GROUND_GPU, 0, GPU_REMOVE_S);
+        }
+        if (g->opt.departure_jetway && !g->jetway_rule_done
+            && in->pax_doors_closed && g->items[SL_GROUND_JETWAY].on
+            && g->items[SL_GROUND_JETWAY].pending < 0) {
+            /* Boarding complete, doors closed: the jetway leaves before
+             * the beacon goes on. */
+            schedule(g, SL_GROUND_JETWAY, 0, JETWAY_REMOVE_S);
+            g->jetway_rule_done = 1;
         }
     }
     if (g->opt.remove_on_beacon && ph->beacon && !g->last_beacon
@@ -273,13 +320,24 @@ int sl_ground_step(sl_ground *g, double dt, const sl_ground_inputs *in)
         }
     }
 
+    g->deboard_wait_jetway = 0;
     if (g->deboard_timer >= 0.0) {
+        const sl_ground_item *jw = &g->items[SL_GROUND_JETWAY];
         if ((in->state != SL_STATE_ARRIVED && in->state != SL_STATE_PLANNED)
             || !in->has_payload) {
             g->deboard_timer = -1.0;
         } else {
             g->deboard_timer -= dt < 0.0 ? g->deboard_timer : dt;
-            if (g->deboard_timer <= 0.0) {
+            if (g->deboard_timer > 0.0) {
+                /* still waiting */
+            } else if (jw->pending == 1
+                       || (jw->on && (in->jetway_moving || !jetway_was_on))) {
+                /* (called in this step: the sim moves it from now on) */
+                /* The cabin crew opens the door once the jetway is
+                 * docked; a jetway that cannot dock ends the wait. */
+                g->deboard_timer = 0.0;
+                g->deboard_wait_jetway = 1;
+            } else {
                 g->deboard_timer = -1.0;
                 result |= SL_GROUND_DEBOARD_NOW;
             }

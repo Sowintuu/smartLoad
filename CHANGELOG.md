@@ -3,6 +3,21 @@
 All notable changes. Versions follow semantic versioning; versions below
 1.0 are pre-releases for testing.
 
+## [Unreleased] – branch `feature/jetways`
+
+### Plugin
+- Jetway control: X-Plane 12 jetways (`sim/ground_ops/jetway`) and
+  openSAM (commands and status dataref). Docked at a gate at flight start
+  and after arrival, retracted once boarding is complete and the doors are
+  closed, at beacon on and on departure. Automatic deboarding waits for
+  the jetway; passengers wait while it moves. Command
+  `smartLoad/jetway_toggle`, dataref `smartLoad/jetway`, options
+  `arrival_jetway` and `departure_jetway`.
+
+### Control window
+- Jetway row with status dot and **Dock jetway / Undock jetway** on the
+  Load tab; two new ground service options.
+
 ## [0.1.0] – unreleased
 
 First test release.

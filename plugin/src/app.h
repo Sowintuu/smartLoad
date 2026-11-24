@@ -69,6 +69,7 @@ typedef enum sl_command {
     SL_CMD_INSTANT,
     SL_CMD_CHOCKS_TOGGLE,
     SL_CMD_GPU_TOGGLE,
+    SL_CMD_JETWAY_TOGGLE,
     SL_CMD_READY,
     SL_CMD_COUNT
 } sl_command;
@@ -89,6 +90,7 @@ typedef struct sl_status {
     float progress;      /* 0..1 */
     int chocks;
     int gpu;
+    int jetway;          /* docked or docking */
 } sl_status;
 
 void sl_app_status(const sl_app *app, sl_status *out);

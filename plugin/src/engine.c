@@ -28,6 +28,7 @@
 static const char *const k_blocked_moving = "aircraft moving";
 static const char *const k_blocked_engines = "engines running";
 static const char *const k_blocked_door = "waiting for door";
+static const char *const k_blocked_jetway = "waiting for jetway";
 
 void sl_engine_default_options(sl_engine_options *opt)
 {
@@ -829,9 +830,10 @@ static void update_blocked(sl_engine *e, const sl_engine_inputs *in)
         sl_op *op = &e->ops[k];
         int closed = k == SL_OP_PAX ? in->pax_doors_closed
                                     : in->cargo_doors_closed;
-        if (closed && op->blocked == NULL
+        int jetway = k == SL_OP_PAX && in->pax_wait_jetway;
+        if ((closed || jetway) && op->blocked == NULL
             && (op->status == SL_OP_SETUP || op->status == SL_OP_RUNNING)) {
-            op->blocked = k_blocked_door;
+            op->blocked = jetway ? k_blocked_jetway : k_blocked_door;
         }
     }
 }

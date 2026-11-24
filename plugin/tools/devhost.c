@@ -61,6 +61,8 @@ static void print_help(void)
           "  extpwr 0|1    EXT PWR switch in the cockpit (generic: gpu_on)\n"
           "  brakepress 0|1 brake accumulator empty / full\n"
           "  cmd <name>    run an X-Plane command, e.g. cmd chocks_toggle\n"
+          "  opensam       add openSAM (jetway status 1, then 'reload')\n"
+          "  jwstatus <n>  openSAM jetway status: -1 moving, 0 none, 1, 2\n"
           "  arrive        on ground, stopped, brake set, engines and\n"
           "                beacon off\n"
           "  depart        engines running, beacon on, brake released\n"
@@ -80,7 +82,8 @@ static void print_status(const sl_sim_mock *m)
     fprintf(stderr,
             "ground %.0f, gs %.1f kt, engines %.0f, brake %.1f, beacon %.0f,"
             " paused %d, fuel %.0f/%.0f/%.0f kg, payload %.0f kg,"
-            " ext pwr %.0f, gpu volts %.0f, chocks %.0f\n",
+            " ext pwr %.0f, gpu volts %.0f, chocks %.0f,"
+            " jetway toggles %d, opensam status %.0f\n",
             sl_sim_mock_get(m, "sim/flightmodel/failures/onground_any", 0),
             sl_sim_mock_get(m, "sim/flightmodel/position/groundspeed", 0)
                 / 0.514444,
@@ -96,7 +99,9 @@ static void print_status(const sl_sim_mock *m)
             sl_sim_mock_get(m, "sim/cockpit/electrical/gpu_on", 0),
             sl_sim_mock_get(m, "sim/cockpit2/electrical/GPU_generator_volts",
                             0),
-            sl_sim_mock_get(m, "sim/flightmodel2/gear/is_chocked", 0));
+            sl_sim_mock_get(m, "sim/flightmodel2/gear/is_chocked", 0),
+            sl_sim_mock_command_count(m, "sim/ground_ops/jetway"),
+            sl_sim_mock_get(m, "opensam/jetway/status", 0));
 }
 
 /* "cmd chocks_toggle" -> sl_command */
@@ -183,6 +188,10 @@ static void run_command(sl_sim_mock *mock, sl_app *app, char *line)
                         0);
         sl_sim_mock_set(mock, "sim/cockpit2/switches/beacon_on", 0, 1);
         set_engines(mock, 1);
+    } else if (strcmp(cmd, "opensam") == 0) {
+        sl_sim_mock_add_opensam(mock);
+    } else if (strcmp(cmd, "jwstatus") == 0 && n == 2) {
+        sl_sim_mock_set(mock, "opensam/jetway/status", 0, (float)value);
     } else if (strcmp(cmd, "reload") == 0) {
         sl_app_aircraft_changed(app);
     } else if (strcmp(cmd, "status") == 0) {

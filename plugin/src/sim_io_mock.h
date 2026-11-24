@@ -20,12 +20,15 @@ typedef struct sl_mock_ref {
     float values[SL_MOCK_MAX_VALUES];
 } sl_mock_ref;
 
-#define SL_MOCK_MAX_CMDS 8
+#define SL_MOCK_MAX_CMDS 16
 
 /*
  * Commands of the mock. The X-Plane ground services act at once:
  * chocks set/clear sim/flightmodel2/gear/is_chocked[0..2], the GPU request
  * toggles sim/cockpit2/electrical/GPU_generator_volts between 0 and 115.
+ * openSAM (sl_sim_mock_add_opensam): dock / undock set
+ * opensam/jetway/status to 2 / 1. X-Plane's sim/ground_ops/jetway only
+ * counts.
  */
 typedef struct sl_mock_cmd {
     char name[96];
@@ -60,6 +63,8 @@ float sl_sim_mock_get(const sl_sim_mock *mock, const char *name, int index);
  * by capacity ratio.
  */
 void sl_sim_mock_define_command(sl_sim_mock *mock, const char *name);
+/* Adds openSAM's commands and status dataref (status 1: jetway there). */
+void sl_sim_mock_add_opensam(sl_sim_mock *mock);
 /* How often a command was run; -1 if the mock does not have it. */
 int sl_sim_mock_command_count(const sl_sim_mock *mock, const char *name);
 

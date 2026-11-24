@@ -254,7 +254,7 @@ typedef struct run_log {
 
 static void run(sl_engine *e, double dt, run_log *log)
 {
-    sl_engine_inputs in = {0, 0, 0.0, 0, 0};
+    sl_engine_inputs in = {0, 0, 0.0, 0, 0, 0};
     double t = 0.0;
 
     memset(log, 0, sizeof(*log));
@@ -424,9 +424,10 @@ static void test_doors(void)
     sl_engine_options opt;
     sl_engine e;
     sl_loadsheet sheet;
-    sl_engine_inputs closed = {0, 0, 0.0, 1, 1};
-    sl_engine_inputs one = {0, 0, 1.0, 0, 0};
-    sl_engine_inputs two = {0, 0, 2.0, 0, 0};
+    sl_engine_inputs closed = {0, 0, 0.0, 1, 1, 0};
+    sl_engine_inputs one = {0, 0, 1.0, 0, 0, 0};
+    sl_engine_inputs two = {0, 0, 2.0, 0, 0, 0};
+    sl_engine_inputs jetway = {0, 0, 1.0, 0, 0, 1};
     double eta_one;
     int i;
 
@@ -447,6 +448,11 @@ static void test_doors(void)
     /* A closed door is no reason to keep "Finish now" from working. */
     CHECK(e.ops[SL_OP_PAX].status == SL_OP_SETUP);
 
+    /* Doors open, jetway moving: passengers wait, cargo goes on. */
+    sl_engine_step(&e, 0.1, &jetway);
+    CHECK(e.ops[SL_OP_PAX].blocked != NULL
+          && strcmp(e.ops[SL_OP_PAX].blocked, "waiting for jetway") == 0);
+    CHECK(e.ops[SL_OP_CARGO].blocked == NULL);
     sl_engine_step(&e, 0.1, &one);
     CHECK(e.ops[SL_OP_PAX].blocked == NULL);
     eta_one = sl_engine_eta(&e, SL_OP_PAX);
@@ -495,7 +501,7 @@ static void test_hold_rates(void)
                - 2500.0 * 60.0 / 500.0)
           < 1.0);
     {
-        sl_engine_inputs none = {0, 0, 0.0, 0, 0};
+        sl_engine_inputs none = {0, 0, 0.0, 0, 0, 0};
         int i;
         for (i = 0; i < 4000 && sl_engine_busy(&e); i++) {
             sl_engine_step(&e, 0.1, &none);
@@ -512,7 +518,7 @@ static void test_add_keeps_done(void)
     sl_engine_options opt;
     sl_engine e;
     sl_loadsheet sheet;
-    sl_engine_inputs none = {0, 0, 0.0, 0, 0};
+    sl_engine_inputs none = {0, 0, 0.0, 0, 0, 0};
     double fuel;
     int i;
 
@@ -541,9 +547,9 @@ static void test_pause_block_finish(void)
     sl_engine_options opt;
     sl_engine e;
     sl_loadsheet sheet;
-    sl_engine_inputs moving = {1, 0, 0.0, 0, 0};
-    sl_engine_inputs engines = {0, 1, 0.0, 0, 0};
-    sl_engine_inputs none = {0, 0, 0.0, 0, 0};
+    sl_engine_inputs moving = {1, 0, 0.0, 0, 0, 0};
+    sl_engine_inputs engines = {0, 1, 0.0, 0, 0, 0};
+    sl_engine_inputs none = {0, 0, 0.0, 0, 0, 0};
     double fuel;
     int pax;
     int i;
@@ -598,7 +604,7 @@ static void test_target_change(void)
     sl_engine_options opt;
     sl_engine e;
     sl_loadsheet sheet;
-    sl_engine_inputs none = {0, 0, 0.0, 0, 0};
+    sl_engine_inputs none = {0, 0, 0.0, 0, 0, 0};
     run_log log;
     int i;
 
@@ -700,7 +706,7 @@ static void test_fuel_overfill(void)
     sl_engine_start(&e, SL_OP_BIT(SL_OP_FUEL));
     {
         double extra = e.fuel_extra;
-        sl_engine_inputs none = {0, 0, 0.0, 0, 0};
+        sl_engine_inputs none = {0, 0, 0.0, 0, 0, 0};
         int i;
         for (i = 0; i < 2000; i++) {
             sl_engine_step(&e, 0.1, &none);
@@ -721,7 +727,7 @@ static void test_unloading(void)
     sl_loadsheet sheet;
     sl_load full;
     sl_load empty;
-    sl_engine_inputs none = {0, 0, 0.0, 0, 0};
+    sl_engine_inputs none = {0, 0, 0.0, 0, 0, 0};
     run_log log;
     int i;
 

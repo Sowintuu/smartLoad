@@ -518,6 +518,7 @@ void sl_turn_set_doors(sl_turn *t, const sl_engine_inputs *in)
     t->doors.pax_door_factor = in->pax_door_factor;
     t->doors.pax_doors_closed = in->pax_doors_closed;
     t->doors.cargo_doors_closed = in->cargo_doors_closed;
+    t->doors.pax_wait_jetway = in->pax_wait_jetway;
 }
 
 const char *sl_turn_op_warning(const sl_turn *t, sl_op_kind kind)

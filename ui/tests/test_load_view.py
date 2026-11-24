@@ -284,6 +284,39 @@ def test_ground_services_turnaround(qapp, devhost, tmp_settings):
 
 
 @requires_devhost
+def test_jetway(qapp, devhost, tmp_settings):
+    window = make_window(devhost.port, detail_level="simple")
+    view = window.view
+    options = window.options_view
+    assert wait_until(lambda: options.plugin_options_editable())
+    for key in ("arrival_jetway", "departure_jetway"):
+        assert options.auto_checks[key].isChecked()
+    # Session start at the gate: X-Plane's jetway docks.
+    assert wait_until(lambda: view.jetway_label.text() == "Jetway docking...")
+    assert not view.jetway_button.isHidden()
+    assert view.jetway_dot.property("dot") == "moving"
+    assert view.jetway_button.text() == "Undock jetway"
+    view.jetway_button.click()
+    assert wait_until(
+        lambda: view.jetway_label.text() == "Jetway retracting...")
+    assert view.jetway_button.text() == "Dock jetway"
+
+    # openSAM: its status is shown.
+    devhost.command("opensam")
+    devhost.command("reload")
+    assert wait_until(lambda: (view.aircraft.get("capabilities") or {}).get(
+        "jetway_provider") == "opensam")
+    assert wait_until(lambda: view.jetway_label.text() == "Jetway docked")
+    assert view.jetway_dot.property("dot") == "set"
+    devhost.command("jwstatus 1")  # retracted from openSAM's menu
+    assert wait_until(lambda: view.jetway_label.text() == "Jetway retracted")
+    devhost.command("jwstatus 0")
+    assert wait_until(
+        lambda: view.jetway_label.text() == "No jetway at this stand")
+    window.close()
+
+
+@requires_devhost
 def test_chocks_wait_for_brake_pressure(qapp, devhost, tmp_settings):
     window = make_window(devhost.port, detail_level="standard")
     view = window.view
