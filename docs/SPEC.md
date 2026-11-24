@@ -48,7 +48,8 @@ and through optional aircraft profiles.
 
 - 3D visuals (passengers, fuel truck, loaders, jetways).
 - Sounds and cabin announcements.
-- Integration with SAM, BetterPushback, AutoGate or XP12 ground services.
+- Integration with SAM or AutoGate (XP12 ground services: 8.6; Better
+  Pushback: 8.7, v1.1).
 - Payment/economy simulation, passenger satisfaction etc.
 
 These are kept in mind so that the architecture does not block them later
@@ -678,6 +679,199 @@ If the commands are missing, chocks / GPU exist only in smartLoad (UI,
 aircraft-specific datarefs. The `aircraft` message tells the UI whether
 chocks / GPU are visible in the aircraft (`capabilities.chocks_visible`,
 `capabilities.gpu_visible`).
+
+### 8.7 Pushback with Better Pushback (O-15, draft 2026-11-24)
+
+**Status: draft, open questions in 8.7.9 must be decided before
+implementation.**
+
+smartLoad controls Better Pushback (BP, plugin by Saso Kiselkov,
+signature `skiselkov.BetterPushback`) through its X-Plane commands and
+datarefs only (no code, licence: O-15). The interface below was read from
+the BP source (`skiselkov/BetterPushbackC`, master, last change 2024-04);
+it is **to verify in the sim** (TESTPLAN).
+
+#### 8.7.1 Better Pushback interface
+
+| Name | Kind | Meaning |
+|---|---|---|
+| `BetterPushback/start_planner` | command | Open the BP planner (camera view; the pilot draws the route with the mouse in the sim and closes the planner). When opened, BP loads the route last used at this position. |
+| `BetterPushback/stop_planner` | command | Close the planner. |
+| `BetterPushback/start` | command | Start the operation: the tug is created and drives up. Without a planned route BP opens the planner itself and starts once it is closed with a route. Refused (spoken message only) if the aircraft is not compatible, not stopped on the ground, gear not down, or engines running. |
+| `BetterPushback/stop` | command | Stop: before connecting the tug disappears; while pushing the aircraft is stopped and BP continues with disconnecting. |
+| `BetterPushback/disconnect` | command | "OK to disconnect": BP waits for it after the pushback (it otherwise shows its own Disconnect/Reconnect buttons, unless BP's option "disconnect when done" is set). Ignored by BP in every other step. |
+| `BetterPushback/connect_first` | command | Connect without a route, plan afterwards. Not used (8.7.9 Q5). |
+| `bp/started` | int, r | 1 from `start` until the tug has driven away. |
+| `bp/connected` | int, r | 1 from the tug's final approach to the nose wheel until it has moved away after disconnecting. |
+| `bp/op_complete` | int | 1 when the route is finished or `stop` was given (BP writes it; smartLoad only reads). |
+| `bp/tug_name` | byte[64] | Tug model, for information. |
+| `bp/anim/lift` | float, r | Tug lift animation 0…1 (cradle/lift up = 1). Only exists after BP has created its first tug. |
+| `bp/anim/clear_signal` | float, r | Driver shows the pin / hand signal: −1 left, 1 right, 0 none. Only exists after BP has created its first tug. |
+
+BP's internal step (`PB_STEP_*`, 22 steps) is **not** published. The
+smartLoad status is derived from the datarefs above, the parking brake and
+the ground speed.
+
+BP's own conditions that matter here: the tug at the nose waits until the
+**parking brake is set**, then connects at once; after connecting it waits
+until the **parking brake is released**, then starts pushing; after the
+route it holds the aircraft on the toe brakes and waits until the
+**parking brake is set**, then asks for "OK to disconnect".
+
+#### 8.7.2 Detection
+
+Better Pushback is *available* when the plugin with the signature
+`skiselkov.BetterPushback` is found and enabled, and the command
+`BetterPushback/start` and the dataref `bp/started` exist. smartLoad checks
+this every 5 s (BP may be loaded or enabled after smartLoad). The `bp/anim/*`
+datarefs are looked up again until found. Otherwise the UI shows
+**"Better Pushback not available"** and nothing else of this section
+applies.
+
+#### 8.7.3 Status
+
+| Status (`pushback.status`) | UI text | Detected by |
+|---|---|---|
+| `unavailable` | Better Pushback not available | 8.7.2 |
+| `not_planned` | Not connected – not planned | available, **Plan pushback** not pressed, `bp/started` = 0 |
+| `waiting` | Waiting for: chocks, GPU, boarding, jetway | planned, `bp/started` = 0, a condition of 8.7.4 missing (list of the missing ones) |
+| `driving_up` | Truck driving up | `bp/started` = 1, `bp/connected` = 0, `bp/op_complete` = 0 |
+| `waiting_brake` | Truck waiting for parking brake | as `driving_up` and parking brake not set (inferred: BP does not say whether the tug has arrived) |
+| `connecting` | Connecting | `bp/connected` = 1, `bp/anim/lift` < 1, `bp/op_complete` = 0, pushback not started |
+| `connected` | Connected – ready for pushback | `bp/connected` = 1, `bp/anim/lift` = 1, `bp/op_complete` = 0, parking brake set |
+| `pushing` | Pushback in progress | `bp/connected` = 1, `bp/op_complete` = 0, parking brake released after `connected` |
+| `disconnecting` | Disconnecting | `bp/connected` = 1, `bp/op_complete` = 1 |
+| `disconnected` | Disconnected | `bp/started` = 1, `bp/connected` = 0, `bp/op_complete` = 1, `bp/anim/clear_signal` = 0 |
+| `released` | Released (pin shown, left/right) | `bp/anim/clear_signal` ≠ 0; kept after `bp/started` goes 0 until the next flight |
+| `failed` | Better Pushback did not start / stopped | `start` sent but `bp/started` still 0 after 10 s, or `bp/started` went 0 before `released` |
+
+**Not (or only indirectly) detectable:**
+
+- **Planning:** BP publishes neither whether the planner is open nor
+  whether a route exists. "Planned" therefore means "**Plan pushback** was
+  pressed". If no route was drawn, BP opens its planner itself when the
+  truck is called (8.7.1), so the flow still works.
+- **Truck at the nose / waiting for the parking brake:** not published;
+  `waiting_brake` is inferred from smartLoad's own parking brake reading.
+- **Connecting vs. connected** uses the tug animation dataref
+  `bp/anim/lift`, which is meant for the 3D model, not as an interface. It
+  can change with a BP update (to verify in the sim).
+- **Why BP refused to start:** BP only speaks the reason; smartLoad shows
+  `failed` with a generic text ("see the X-Plane message").
+- **Reconnect** (BP's Reconnect button) is shown as `connecting` again; not
+  offered by smartLoad.
+
+#### 8.7.4 Sequence
+
+1. **Plan pushback** (button, command `smartLoad/pushback_plan`, any time
+   on the ground before the truck is called, e.g. during boarding):
+   sends `BetterPushback/start_planner`; smartLoad marks the pushback as
+   planned (`PUSHBACK_PLANNED`). Pressing it again opens the planner again.
+2. **Call the truck:** when planned and all of these are true, smartLoad
+   sends `BetterPushback/start` once (`PUSHBACK_DRIVING_UP`):
+   - boarding complete (see Q1),
+   - chocks removed and GPU disconnected (not pending),
+   - jetway: see 8.7.5,
+   - on ground, ground speed < 0.5 kt, parking brake set.
+3. **Driving up and connecting** are done by BP without further input,
+   because the parking brake is already set (chocks removal needs it,
+   8.3).
+4. **Start pushback** (button, command `smartLoad/pushback_start`), only in
+   `connected`: smartLoad releases the parking brake (adapter
+   `release_parking_brake`, 8.3a) and BP starts pushing
+   (`PUSHBACK_STARTED`).
+5. **End of the route** (`bp/op_complete` = 1 and ground speed < 0.5 kt
+   for 2 s): smartLoad sets the parking brake (new adapter call
+   `set_parking_brake`: ToLiss command `toliss_airbus/park_brake_set`,
+   fallback `AirbusFBW/ParkBrake` = 1; generic
+   `sim/flightmodel/controls/parkbrake` = 1).
+6. **Disconnect:** while `bp/connected` = 1, `bp/op_complete` = 1 and the
+   parking brake is set, smartLoad sends `BetterPushback/disconnect` every
+   2 s (BP ignores it until it is ready), so BP's Disconnect/Reconnect
+   buttons close at once.
+7. **Released:** `bp/anim/clear_signal` ≠ 0 → `PUSHBACK_COMPLETE`
+   "Released, pin shown (left/right)". The truck drives away by itself.
+
+**Cancel pushback** (button, command `smartLoad/pushback_cancel`): before
+the truck is called it only clears "planned"; afterwards it sends
+`BetterPushback/stop` (`PUSHBACK_CANCELLED`); BP then disconnects as in
+5–7.
+
+If the pilot uses BP directly (its menu or commands), smartLoad shows the
+status all the same and does the automatic steps 5–7 only for pushbacks
+it called itself (Q6).
+
+#### 8.7.5 Jetway
+
+Driving up and connecting **cannot be controlled separately**: once
+called, the truck connects as soon as the parking brake is set, which it is
+at the gate. Holding the truck at the nose would need a released parking
+brake with the chocks removed, which is not acceptable. Therefore, as
+asked, **calling the truck waits for the jetway to start disconnecting**.
+
+smartLoad has no jetway information today (1.2). Proposal (Q2): the jetway
+condition is "all passenger doors closed or closing" (doors 7.9; the jetway
+is pulled back after the door is closed); for aircraft whose doors smartLoad
+cannot read the condition is skipped. Direct detection of X-Plane 12 /
+SAM jetways needs their datarefs, which are unknown – to probe in the sim.
+
+#### 8.7.6 Interaction with other rules
+
+- **Departure:** the aircraft moving during the pushback makes the
+  turnaround `DEPARTED` (6.1) as today.
+- **O-12 / 8.3a (release brake when loaded)** and the chocks rule (8.3) are
+  not changed: the brake is released on the chocks when loaded and set
+  again before pushback, which removes the chocks.
+- **Arrival rule (8.2):** suppressed while `bp/started` = 1 and after a
+  pushback until the engines have run (Q3), so that a pushback with the
+  beacon and engines off does not place chocks and start deboarding.
+- **Manual chocks/GPU** while the truck is called: placing chocks is
+  refused with an error while `bp/started` = 1 (Q4).
+
+#### 8.7.7 Protocol and commands
+
+- Requests (11.3): `pushback` `{action: "plan" | "start" | "cancel"}`.
+  Errors: `pushback_unavailable`, `invalid_state`.
+- State (11.4): `pushback` object, `null`-free:
+  `{"available": true, "status": "waiting", "planned": true,
+  "waiting_for": ["chocks", "gpu", "boarding", "jetway"],
+  "can_start": false, "clear_side": null, "tug": ""}`.
+  `waiting_for` codes: `boarding`, `chocks`, `gpu`, `jetway`, `stopped`,
+  `parking_brake`; `clear_side` is `"left"`/`"right"` once released.
+- Events: `PUSHBACK_PLANNED`, `PUSHBACK_DRIVING_UP`, `PUSHBACK_CONNECTED`,
+  `PUSHBACK_STARTED`, `PUSHBACK_DISCONNECTING`, `PUSHBACK_COMPLETE`,
+  `PUSHBACK_CANCELLED`, `PUSHBACK_FAILED` (warning).
+- X-Plane commands (5.4): `smartLoad/pushback_plan`,
+  `smartLoad/pushback_start`, `smartLoad/pushback_cancel`.
+
+#### 8.7.8 UI
+
+New group **Pushback** in the Load tab below **Ground services**, on every
+detail level: status dot (grey = not planned / not available, orange =
+waiting / moving / connecting / disconnecting, green = connected /
+released), status text, and the buttons **Plan pushback**, **Start
+pushback** (enabled only in `connected`) and **Cancel pushback**. Without
+BP only the text "Better Pushback not available".
+
+Implementation: new pure-logic module `pushback` (testable with the mock
+sim; `sim_io` gets plugin lookup by signature and string datarefs),
+devhost commands to simulate BP.
+
+#### 8.7.9 Open questions
+
+- **Q1** "Boarding completed": passengers only, or the whole loading
+  (`LOADED`: pax, cargo, fuel)? Proposal: `LOADED`.
+- **Q2** Jetway condition: doors proxy (8.7.5) acceptable, or first probe
+  X-Plane 12 / SAM jetway datarefs in the sim?
+- **Q3** Arrival rule after pushback: re-armed when the engines have run
+  (proposal), or only after being airborne?
+- **Q4** Block manual chocks while the truck is called?
+- **Q5** `connect_first` (truck connects first, route planned afterwards)
+  – not needed?
+- **Q6** Pushbacks started directly in BP: only show the status
+  (proposal), or also do the automatic parking brake / disconnect?
+- **Q7** Option to switch the integration off (`pushback.enabled`, default
+  on) – needed?
 
 ---
 
@@ -1335,7 +1529,7 @@ them across sessions even without the UI.
 
 - 3D objects (fuel truck, belt loaders, stairs, passengers) via XPLM instancing.
 - Sounds / cabin announcements.
-- Integration with XP12 ground services, SAM jetways, BetterPushback.
+- Integration with SAM jetways.
 - Web UI served by the plugin (same protocol over WebSocket) for tablets.
 - Saving/restoring state across sim restarts.
 - Catering, water, lavatory service as additional turnaround operations.
@@ -1448,6 +1642,7 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | M5b | Expert extras: bulk/ULD rates, per-door rates, fuel density/litres, single operations, seed, adapter override, raw phase inputs (no-shows dropped). | done (unit/e2e tests) |
 | T1 | **Test session with X-Plane** (Linux), fix datarefs and tuning. | done 2026-10-25 (TESTPLAN results) |
 | M6 | Windows and macOS builds, CI, packaging, README/user guide, first public release (GPL). | CI green on Linux, Windows, macOS; release workflow and packaging done 2026-10-27 (0.1.0 not tagged yet); Windows/macOS builds not yet tested in X-Plane |
+| M7 | Better Pushback integration (8.7, O-15), branch `feature/better-pushback`. | spec draft 2026-11-24 |
 
 ---
 
@@ -1469,6 +1664,6 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | O-12 | Chocks and parking brake when loaded | Done 2026-10-27 (8.3a). ToLiss command `toliss_airbus/park_brake_release` and the generic parking brake write **to verify in the sim**. |
 | O-13 | Ground service option labels | Done 2026-10-27: "Arrival: set chocks / GPU after engine shutdown". |
 | O-14 | Options without a connection | Done 2026-10-27 (12.4): plugin options read-only with the last known values ("Connect to X-Plane to change these options"); Other tab always enabled; Diagnostics only when connected. |
-| O-15 | Better Pushback integration (planned for v1.1) | Decision 2026-10-26: integration **without code** – through Better Pushback's X-Plane commands/datarefs only (check them when it is implemented); planned for v1.1 as it is the simpler way. Integrate pushback (e.g. start pushback after departure clearance / ready for departure). License: Better Pushback is CDDL 1.0, generally considered GPL-incompatible, so no code copying into the GPL plugin; integration through its X-Plane commands/datarefs avoids the question. Dual licensing (GPL + CDDL) would be a decision of the author. |
+| O-15 | Better Pushback integration (planned for v1.1) | Decision 2026-10-26: integration **without code** – through Better Pushback's X-Plane commands/datarefs only (check them when it is implemented); planned for v1.1 as it is the simpler way. Integrate pushback (e.g. start pushback after departure clearance / ready for departure). License: Better Pushback is CDDL 1.0, generally considered GPL-incompatible, so no code copying into the GPL plugin; integration through its X-Plane commands/datarefs avoids the question. Dual licensing (GPL + CDDL) would be a decision of the author. 2026-11-24: interface read from the BP source and spec drafted (8.7), open questions 8.7.9. |
 | O-16 | Status dots for chocks, GPU and doors | Done 2026-10-27: green = placed / connected / open, orange = being placed or removed / door moving, grey = not set (Load tab: chocks, GPU; Cabin & doors tab: each door). |
 | O-17 | Boarding start from the SimBrief off-block time (user, 2026-10-26, v1.1) | Use the planned off-block time from the SimBrief OFP (`times/sched_out`) to suggest when to start boarding, based on the expected loading duration (pax, doors, rates, fuelling, sequence). Optional: start boarding automatically at that time so loading completes on time. Decided 2026-10-26: time reference is an option (real time / sim time, default real time); the reserve between loading complete and off-block is an option, default 10 min (real operations: boarding complete about STD −10 min, final loadsheet, doors closed about STD −5 min, then pushback). |
