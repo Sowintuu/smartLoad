@@ -9,18 +9,35 @@ from a small control window. The full technical description is in
 
 ## Installation
 
-From a release (GitHub → Releases):
+From a release (GitHub → Releases), take the zip for your system:
+`smartLoad-<version>-linux-x64.zip`, `-windows-x64.zip` or `-macos.zip`.
 
-1. Plugin: unpack `smartLoad-<version>-plugin.zip` into
-   `X-Plane 12/Resources/plugins/` – you get `plugins/smartLoad/` with the
-   plugin for Linux, Windows and macOS. Your settings (`smartLoad.json`)
-   survive an update.
-2. Control window: unpack the app for your system and start it
-   (`smartLoad-UI/smartLoad-UI`, `smartLoad-UI\smartLoad-UI.exe` or
-   `smartLoad-UI.app`). The apps are not signed: Windows asks via "More
-   info → Run anyway", macOS via right-click → Open the first time. Or
-   install the wheel with Python 3.10+: `pip install
-   smartload_ui-<version>-py3-none-any.whl`, then `smartload-ui`.
+1. Unpack it into `X-Plane 12/Resources/plugins/`. You get
+   `plugins/smartLoad/` with the plugin, the aircraft profiles and the
+   control window (folder `ui/`).
+2. Start X-Plane, load a flight and choose **Plugins → smartLoad → Start
+   control window**. You can bind the command `smartLoad/start_ui` to a
+   key, or let X-Plane open the window with every flight (Settings →
+   Options → Other → "Start this window with each flight"). You can also
+   start the window yourself: `smartLoad/ui/smartLoad-UI`,
+   `smartLoad\ui\smartLoad-UI.exe` or `smartLoad/ui/smartLoad-UI.app`.
+   Starting it again just brings the open window to the front.
+3. The apps are not signed. Windows asks via "More info → Run anyway" the
+   first time (start it once by double-click). macOS: open
+   `smartLoad-UI.app` once with right-click → Open; if X-Plane still cannot
+   start it, remove the download flag in Terminal:
+   `xattr -dr com.apple.quarantine "<X-Plane 12>/Resources/plugins/smartLoad"`.
+   The macOS app is for Apple silicon; on Intel Macs use the wheel (below).
+
+**Updating:** delete the old `plugins/smartLoad` folder first, but keep
+your settings `smartLoad.json` (copy it back afterwards), then unpack the
+new zip.
+
+**Other Python setups, Intel Macs, a window on another computer:**
+install the wheel with Python 3.10+: `pip install
+smartload_ui-<version>-py3-none-any.whl`, then `smartload-ui`. To start
+such a window from X-Plane, set its command in `smartLoad.json` (while
+X-Plane is not running), e.g. `"ui": {"command": "/Users/me/venv/bin/smartload-ui"}`.
 
 From source (Linux): `scripts/install_linux.sh "/path/to/X-Plane 12"`
 builds, tests and installs the plugin; the control window with
@@ -111,9 +128,10 @@ Green, orange and grey dots in front of chocks, GPU and each door show at a
 glance what is in place or open (orange: being placed, removed or moving).
 If you fuel with passengers on board and the seat belt signs are on, the
 fuel row shows "Seat belt signs on!" – switch them off; fuelling continues.
-- *Other*: SimBrief (passenger/bag weights, bag split) and Window
-  (automatic loadsheet, units, always on top (no effect under Wayland – use your window manager's
-  "keep above")).
+- *Other*: SimBrief (passenger/bag weights, bag split), Window
+  (automatic loadsheet, close when X-Plane quits, units, always on top (no
+  effect under Wayland – use your window manager's "keep above")) and
+  "Start this window with each flight" (stored in the plugin).
 - *Diagnostics*: the adapter for this aircraft, the raw inputs smartLoad
   reads (on ground, ground speed, engines, parking brake, beacon), the
   dataref probe and the profile export.
@@ -155,7 +173,9 @@ profile with everything smartLoad read from the sim to
   checks every dataref and command smartLoad uses for the aircraft; the
   window lists the missing ones, `smartLoad.log` has the details.
 - Log files: `Resources/plugins/smartLoad/smartLoad.log`, and X-Plane's
-  `Log.txt` (lines starting with `smartLoad:`).
+  `Log.txt` (lines starting with `smartLoad:`). If the window does not
+  open from X-Plane: `smartLoad.log` says why, and
+  `smartLoad-UI.log` (Linux, macOS) has the window's own messages.
 - Settings: `Resources/plugins/smartLoad/smartLoad.json` (also changed by
   the window's options).
 - The window cannot connect: is a flight loaded (not the main menu)? Is

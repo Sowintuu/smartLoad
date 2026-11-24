@@ -26,6 +26,8 @@ class Settings:
     use_simbrief_weights: bool = True
     split_simbrief_bags: bool = True
     show_loadsheet_on_complete: bool = True
+    # Close the window when the plugin stops (X-Plane quits).
+    close_with_sim: bool = False
     # Last options received from the plugin, shown read-only offline.
     plugin_options: dict = dataclasses.field(default_factory=dict)
 

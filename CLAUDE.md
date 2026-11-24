@@ -25,6 +25,12 @@ protocol, milestones and open points).
 - UI: tabs (Load, Weights, Cabin & doors) + Options window (O-9 done).
   Open for v1.1: always on top under Wayland (O-10). Not yet tested in the sim:
   UI window against X-Plane (part 2), SimBrief, pause, engine start.
+- Start from X-Plane (O-6) and one zip per OS done 2026-11-24 for 0.1.0
+  (SPEC 5.1, 12.6): menu item/command `smartLoad/start_ui`, option
+  `ui.auto_start`, `ui.command` (file only, never over the protocol),
+  single-instance UI, `bye` + UI option `close_with_sim`; verified on
+  Linux with the PyInstaller build and a Steam-like environment, sim
+  check open (TESTPLAN 2.5–2.15).
 - Small items O-11 (seat belt warning while fuelling), O-12 (chocks +
   parking brake release when loaded), O-13 (labels), O-14 (options offline,
   read-only), O-16 (status dots) done 2026-10-27 with unit/e2e tests; the
@@ -59,7 +65,7 @@ protocol, milestones and open points).
 | `plugin/tests/` | C unit tests (own mini framework, `CHECK`), run via `ctest` |
 | `plugin/tools/devhost.c` | Runs the plugin core with a mock simulator; stdin commands (`depart`, `arrive`, `gs 5`, `extpwr 0`, `cmd start`, `help`) |
 | `plugin/third_party/cjson/` | vendored cJSON 1.7.18 (MIT) |
-| `ui/smartload_ui/` | PySide6 app: `connection.py` (protocol client), `views/load.py` (Load tab), `views/details.py` (Weights tab), `views/expert.py` (Cabin & doors tab + Expert box), `views/options.py` (Options window), `simbrief.py`, `loadsheet_text.py` |
+| `ui/smartload_ui/` | PySide6 app: `connection.py` (protocol client), `views/load.py` (Load tab), `views/details.py` (Weights tab), `views/expert.py` (Cabin & doors tab + Expert box), `views/options.py` (Options window), `single_instance.py`, `simbrief.py`, `loadsheet_text.py` |
 | `ui/tests/` | pytest; end-to-end tests start `plugin/build/smartload_devhost` |
 | `scripts/install_linux.sh` | build, test and install into X-Plane |
 
@@ -69,6 +75,7 @@ setup), `turn` (state machine), `engine` (loading simulation), `ground`
 limits), `adapter_generic`, `adapter_toliss`, `profile` (aircraft
 profiles, `profiles/*.json`), `doors` (door control), `probe`, `config` (`smartLoad.json`), `net`, `log`,
 `rng`, `sim_io` (+ `_mock`, `_xplm`).
+`ui_launch` starts the control window (no XPLM; called from `main.c`).
 
 ## Commands
 

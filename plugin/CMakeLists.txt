@@ -74,6 +74,7 @@ add_library(smartload_core STATIC
     src/rng.c
     src/sim_io_mock.c
     src/turn.c
+    src/ui_launch.c
 )
 target_include_directories(smartload_core PUBLIC src)
 target_compile_definitions(smartload_core PUBLIC SL_VERSION="${PROJECT_VERSION}")
@@ -181,6 +182,7 @@ if(SMARTLOAD_BUILD_TESTS)
         tests/test_profile.c
         tests/test_protocol.c
         tests/test_turn.c
+        tests/test_ui_launch.c
     )
     target_compile_options(smartload_tests PRIVATE ${SL_WARNINGS})
     target_compile_definitions(smartload_tests PRIVATE

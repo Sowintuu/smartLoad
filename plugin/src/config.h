@@ -29,6 +29,9 @@ typedef struct sl_config {
     double default_pax_weight_kg;
     double default_bag_weight_kg;
     double bags_per_pax;
+    /* Control window (docs/SPEC.md, 12.6) */
+    int ui_auto_start;    /* start it when a flight is loaded */
+    char ui_command[1024]; /* "" = bundled app; only from the file */
 } sl_config;
 
 void sl_config_defaults(sl_config *cfg);

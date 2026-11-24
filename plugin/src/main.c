@@ -9,6 +9,7 @@
 #include "config.h"
 #include "log.h"
 #include "sim_io_xplm.h"
+#include "ui_launch.h"
 
 #include "XPLMDataAccess.h"
 #include "XPLMDefs.h"
@@ -33,6 +34,8 @@ static sl_app *g_app;
 static XPLMCommandRef g_commands[SL_CMD_COUNT];
 static XPLMMenuID g_menu;
 static int g_datarefs_announced;
+static XPLMCommandRef g_start_ui;
+static sl_ui_launcher g_ui;
 
 /* Published datarefs (docs/SPEC.md, 5.5). */
 typedef enum dataref_id {
@@ -216,6 +219,33 @@ static void announce_datarefs(void)
     }
 }
 
+/* ---- control window ----------------------------------------------------- */
+
+static void start_ui(const char *why)
+{
+    char err[1200];
+
+    if (sl_ui_start(&g_ui, err, sizeof(err)) == 0) {
+        SL_INFO("ui: control window started (%s)", why);
+    } else {
+        SL_WARN("ui: %s (set \"ui\": {\"command\": ...} in smartLoad.json"
+                " to start another program)", err);
+    }
+}
+
+/* By hand it always starts: a window that is already open is raised by
+ * the new one, which then exits. */
+static int start_ui_handler(XPLMCommandRef cmd, XPLMCommandPhase phase,
+                            void *refcon)
+{
+    (void)cmd;
+    (void)refcon;
+    if (phase == xplm_CommandBegin) {
+        start_ui("by hand");
+    }
+    return 1;
+}
+
 /* ---- commands and menu -------------------------------------------------- */
 
 static int command_handler(XPLMCommandRef cmd, XPLMCommandPhase phase,
@@ -262,6 +292,8 @@ static void create_commands_and_menu(void)
                                           sl_command_description(
                                               (sl_command)i));
     }
+    g_start_ui = XPLMCreateCommand("smartLoad/start_ui",
+                                   "Start control window");
     item = XPLMAppendMenuItem(XPLMFindPluginsMenu(), "smartLoad", NULL, 0);
     g_menu = XPLMCreateMenu("smartLoad", XPLMFindPluginsMenu(), item,
                             menu_handler, NULL);
@@ -269,6 +301,9 @@ static void create_commands_and_menu(void)
         SL_WARN("cannot create the menu");
         return;
     }
+    XPLMAppendMenuItemWithCommand(g_menu, "Start control window",
+                                  g_start_ui);
+    XPLMAppendMenuSeparator(g_menu);
     for (i = 0; i < SL_CMD_COUNT; i++) {
         XPLMAppendMenuItemWithCommand(
             g_menu, sl_command_description((sl_command)i), g_commands[i]);
@@ -297,6 +332,11 @@ static float flight_loop(float elapsed_since_last_call,
     }
     if (g_app != NULL) {
         sl_app_tick(g_app, (double)elapsed_since_last_call);
+        if (sl_ui_auto_due(&g_ui, (double)elapsed_since_last_call,
+                           sl_app_config(g_app)->ui_auto_start,
+                           sl_app_client_count(g_app))) {
+            start_ui("automatically");
+        }
     }
     return SL_TICK_S;
 }
@@ -357,6 +397,9 @@ PLUGIN_API int XPluginEnable(void)
     g_loop = XPLMCreateFlightLoop(&params);
     XPLMScheduleFlightLoop(g_loop, SL_TICK_S, 1);
 
+    sl_ui_init(&g_ui, g_plugin_dir, cfg.ui_command, cfg.port);
+    XPLMRegisterCommandHandler(g_start_ui, start_ui_handler, 1, NULL);
+
     for (i = 0; i < SL_CMD_COUNT; i++) {
         XPLMRegisterCommandHandler(g_commands[i], command_handler, 1,
                                    (void *)(intptr_t)i);
@@ -375,6 +418,8 @@ PLUGIN_API void XPluginDisable(void)
         XPLMUnregisterCommandHandler(g_commands[i], command_handler, 1,
                                      (void *)(intptr_t)i);
     }
+    XPLMUnregisterCommandHandler(g_start_ui, start_ui_handler, 1, NULL);
+    sl_ui_release(&g_ui);
     unregister_datarefs();
     if (g_loop != NULL) {
         XPLMDestroyFlightLoop(g_loop);
@@ -397,7 +442,9 @@ PLUGIN_API void XPluginReceiveMessage(XPLMPluginID from, int msg,
      * stays the same (no PLANE_LOADED then). */
     if (msg == XPLM_MSG_PLANE_LOADED && (intptr_t)param == 0) {
         sl_app_aircraft_loaded(g_app, 1);
+        sl_ui_flight_loaded(&g_ui);
     } else if (msg == XPLM_MSG_AIRPORT_LOADED) {
         sl_app_aircraft_loaded(g_app, 0);
+        sl_ui_flight_loaded(&g_ui);
     }
 }

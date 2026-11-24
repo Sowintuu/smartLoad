@@ -135,6 +135,25 @@ static int apply_auto(sl_config *cfg, const cJSON *obj)
     return bad;
 }
 
+static int apply_ui(sl_config *cfg, const cJSON *obj)
+{
+    const cJSON *cmd = cJSON_GetObjectItemCaseSensitive(obj, "command");
+    int bad = get_bool(obj, "auto_start", &cfg->ui_auto_start);
+
+    if (cmd != NULL) {
+        if (!cJSON_IsString(cmd)
+            || strlen(cmd->valuestring) >= sizeof(cfg->ui_command)) {
+            SL_WARN("config: invalid 'command', must be a text below %u "
+                    "characters", (unsigned)sizeof(cfg->ui_command));
+            bad++;
+        } else {
+            snprintf(cfg->ui_command, sizeof(cfg->ui_command), "%s",
+                     cmd->valuestring);
+        }
+    }
+    return bad;
+}
+
 int sl_config_apply(sl_config *cfg, const cJSON *json)
 {
     const cJSON *item;
@@ -182,6 +201,15 @@ int sl_config_apply(sl_config *cfg, const cJSON *json)
             bad++;
         }
     }
+    item = cJSON_GetObjectItemCaseSensitive(json, "ui");
+    if (item != NULL) {
+        if (cJSON_IsObject(item)) {
+            bad += apply_ui(cfg, item);
+        } else {
+            SL_WARN("config: 'ui' must be an object");
+            bad++;
+        }
+    }
     return bad;
 }
 
@@ -201,7 +229,11 @@ cJSON *sl_config_options_json(const sl_config *cfg)
     cJSON *root = cJSON_CreateObject();
     cJSON *loading = cJSON_AddObjectToObject(root, "loading");
     cJSON *autos = cJSON_AddObjectToObject(root, "auto");
+    cJSON *ui = cJSON_AddObjectToObject(root, "ui");
 
+    /* ui.command is not sent: it is only set in the file, see
+     * sl_config_save(). */
+    cJSON_AddBoolToObject(ui, "auto_start", cfg->ui_auto_start);
     cJSON_AddBoolToObject(root, "continue_when_paused",
                           cfg->turn.continue_when_paused);
     cJSON_AddStringToObject(loading, "sequence",
@@ -310,6 +342,8 @@ int sl_config_save(const sl_config *cfg, const char *path)
     cJSON_AddNumberToObject(root, "state_push_hz", cfg->state_push_hz);
     cJSON_AddStringToObject(root, "log_level",
                             level_to_string(cfg->log_level));
+    cJSON_AddStringToObject(cJSON_GetObjectItemCaseSensitive(root, "ui"),
+                            "command", cfg->ui_command);
     text = cJSON_Print(root);
     cJSON_Delete(root);
     if (text == NULL) {

@@ -250,6 +250,13 @@ class MainWindow(QMainWindow):
         self._apply_always_on_top(enabled)
         settings_mod.save(self.settings)
 
+    def bring_to_front(self):
+        """Another start of the window (e.g. from X-Plane) asks for it."""
+        self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
     def show_options(self):
         self.options_dialog.show()
         self.options_dialog.raise_()
@@ -353,6 +360,12 @@ class MainWindow(QMainWindow):
                 # The state with the final load follows right after.
                 self.connection.send("get_state",
                                      on_reply=self._show_final_loadsheet)
+        elif msg_type == "bye":
+            # The plugin stops: X-Plane quits or smartLoad was disabled.
+            if self.settings.close_with_sim:
+                self.close()
+            else:
+                self.add_log("X-Plane stopped smartLoad")
         elif msg_type == "error" and "id" not in message:
             # Errors to requests are reported by whoever sent them.
             self.add_log(f"Plugin error: {payload.get('message', '')} "

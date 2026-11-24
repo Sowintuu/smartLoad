@@ -50,6 +50,10 @@ void sl_net_broadcast(sl_net *net, const char *line, size_t len);
 /* Disconnects a client after its pending output is flushed. */
 void sl_net_close_client(sl_net *net, int client_id);
 
+/* Sends pending output once without reading or blocking (e.g. a last
+ * message before sl_net_destroy). */
+void sl_net_flush(sl_net *net);
+
 int sl_net_client_count(const sl_net *net);
 /* Port the server is actually bound to. */
 uint16_t sl_net_port(const sl_net *net);

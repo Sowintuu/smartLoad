@@ -96,4 +96,10 @@ void sl_app_status(const sl_app *app, sl_status *out);
 /* Port the server listens on, 0 if it is not running. */
 uint16_t sl_app_port(const sl_app *app);
 
+/* Connected clients (also before the handshake). */
+int sl_app_client_count(const sl_app *app);
+
+/* Current configuration (options can change while running). */
+const sl_config *sl_app_config(const sl_app *app);
+
 #endif /* SL_APP_H */

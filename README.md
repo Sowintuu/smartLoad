@@ -30,10 +30,11 @@ builds come from the CI (M6, not yet tested in X-Plane).
 
 ## Download
 
-Releases are on the GitHub **Releases** page: the plugin for Linux,
-Windows and macOS in one zip (unpack into `X-Plane 12/Resources/plugins/`)
-and the control window as app for Linux, Windows and macOS (Apple silicon)
-or as Python wheel. Versions below 1.0 are test versions. How a release is
+Releases are on the GitHub **Releases** page: one zip per system (Linux,
+Windows, macOS) with the plugin and the control window – unpack it into
+`X-Plane 12/Resources/plugins/` and start the window from X-Plane
+(Plugins → smartLoad → Start control window). The control window is also
+available as Python wheel. Versions below 1.0 are test versions. How a release is
 made: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Quick start from source (Linux)

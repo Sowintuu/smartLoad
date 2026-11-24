@@ -29,6 +29,7 @@ void test_ground(void);
 void test_profile(void);
 void test_protocol(void);
 void test_turn(void);
+void test_ui_launch(void);
 void test_app(void);
 
 #endif /* SL_TEST_H */

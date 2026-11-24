@@ -10,6 +10,9 @@ from PySide6.QtWidgets import QApplication
 from smartload_ui import __version__
 from smartload_ui import settings as settings_mod
 from smartload_ui.main_window import MainWindow
+from smartload_ui.single_instance import SingleInstance
+
+log = logging.getLogger(__name__)
 
 
 def parse_args(argv):
@@ -44,7 +47,14 @@ def main(argv=None):
     app.setApplicationVersion(__version__)
     use_english_numbers()
 
+    guard = SingleInstance(parent=app)
+    if guard.notify_running():
+        log.info("smartLoad UI is already running, showing its window")
+        return 0
+    guard.listen()
+
     window = MainWindow(settings_mod.load())
+    guard.raise_requested.connect(window.bring_to_front)
     window.show()
     # Command-line values apply to this run only and are not saved.
     window.start(args.host, args.port)

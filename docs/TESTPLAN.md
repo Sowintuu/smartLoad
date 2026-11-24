@@ -50,6 +50,25 @@ issue.
 | 2.3 | Close/restart X-Plane while the UI runs | UI shows "Looking for the plugin", reconnects |
 | 2.4 | Change aircraft | UI shows the new aircraft |
 
+### Start from X-Plane and the OS zips (O-6, 2026-11-24, SPEC 12.6)
+
+With a release build (or the `release-preview` artifact): X-Plane started
+via Steam as usual.
+
+| # | Check | Expected |
+|---|---|---|
+| 2.5 | Keep `smartLoad.json`, delete `plugins/smartLoad`, unpack `smartLoad-0.1.0-linux-x64.zip` into `plugins/` | `smartLoad/` with `lin_x64/`, `ui/`, `profiles/`, docs; plugin loads, no errors in `Log.txt` |
+| 2.6 | Plugins → smartLoad → **Start control window** | first menu item; window opens and connects; `smartLoad.log`: `ui: control window started (by hand)`; `smartLoad-UI.log` without errors (Steam runtime!) |
+| 2.7 | Same again, window open (also minimized) | no second window; the open one comes to the front (KDE Wayland may only highlight it in the task bar) |
+| 2.8 | Settings → Keyboard: `smartLoad/start_ui` | "Start control window", works like the menu |
+| 2.9 | Options → Other → "Start this window with each flight" on; close the window; load a new flight | window opens ~5 s after the flight is loaded; with the window open no second one |
+| 2.10 | Quit X-Plane with the window open (option "Close when X-Plane quits" off) | window stays, log "X-Plane stopped smartLoad", "Looking for the plugin"; then `ss -tlnp \| grep -E '8086\|52525'` shows nothing (the window holds no X-Plane port); X-Plane starts again with Web API |
+| 2.11 | Option "Close when X-Plane quits" on, quit X-Plane | window closes |
+| 2.12 | X-Plane stopped: `"ui": {"command": "<repo>/ui/.venv/bin/smartload-ui"}` in `smartLoad.json`, start X-Plane, Start control window | the development window starts |
+| 2.13 | Unpack the zip with a tool that loses file modes (e.g. `python3 -m zipfile -e`) | window starts anyway (`ui: made ... executable`) |
+| 2.14 | Windows zip (if available) | as 2.5–2.11, SmartScreen asks once |
+| 2.15 | macOS zip on Apple silicon (if available) | as 2.5–2.11; Gatekeeper: right-click → Open once or `xattr -dr com.apple.quarantine` (user guide) |
+
 ## 3. Loading (generic)
 
 | # | Check | Expected |

@@ -84,7 +84,9 @@ cJSON *client_recv(test_client *c, sl_app *app, int *closed)
             c->len -= line_len + 1;
             return msg;
         }
-        sl_app_tick(app, g_recv_dt);
+        if (app != NULL) {
+            sl_app_tick(app, g_recv_dt);
+        }
         n = recv(c->fd, c->buf + c->len, sizeof(c->buf) - c->len, 0);
         if (n > 0) {
             c->len += (size_t)n;

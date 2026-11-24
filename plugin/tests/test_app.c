@@ -250,6 +250,41 @@ static void test_load_and_unload(void)
     sl_app_destroy(app);
 }
 
+/* ui.command only comes from the file; "bye" when the plugin stops. */
+static void test_ui_options_and_bye(void)
+{
+    sl_sim_mock mock;
+    sl_sim_io sim = sl_sim_mock_init(&mock);
+    sl_config cfg;
+    sl_app *app;
+    test_client c;
+    cJSON *msg;
+
+    sl_config_defaults(&cfg);
+    cfg.port = 0;
+    snprintf(cfg.ui_command, sizeof(cfg.ui_command), "smartload-ui");
+    app = sl_app_create(&cfg, &sim, NULL);
+    connect_and_greet(&c, app);
+    CHECK(sl_app_client_count(app) == 1);
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_options\",\"id\":1,\"payload\":"
+                         "{\"ui\":{\"auto_start\":true,"
+                         "\"command\":\"other-program\"}}}\n")));
+    msg = expect(&c, app, "options");
+    CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(
+        cJSON_GetObjectItemCaseSensitive(payload(msg), "ui"),
+        "auto_start")));
+    cJSON_Delete(msg);
+    CHECK(sl_app_config(app)->ui_auto_start == 1);
+    CHECK(strcmp(sl_app_config(app)->ui_command, "smartload-ui") == 0);
+
+    sl_app_destroy(app);
+    msg = expect(&c, NULL, "bye"); /* the app is gone: only reads */
+    CHECK(msg != NULL && strcmp(payload_str(msg, "reason"), "stopping") == 0);
+    cJSON_Delete(msg);
+    close(c.fd);
+}
+
 static void test_real_time_and_options(void)
 {
     sl_sim_mock mock;
@@ -1104,4 +1139,5 @@ void test_app(void)
     test_aircraft_setup();
     test_load_and_unload();
     test_real_time_and_options();
+    test_ui_options_and_bye();
 }

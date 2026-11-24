@@ -191,13 +191,29 @@ defuelled.
 
 ```
 X-Plane 12/Resources/plugins/smartLoad/
-├── lin_x64/smartLoad.xpl
-├── win_x64/smartLoad.xpl        (later)
-├── mac_x64/smartLoad.xpl        (later, universal binary)
+├── lin_x64/smartLoad.xpl        (Linux zip)
+├── win_x64/smartLoad.xpl        (Windows zip)
+├── mac_x64/smartLoad.xpl        (macOS zip, universal binary)
+├── ui/                          (control window for this OS, 12.6)
+│   ├── smartLoad-UI + _internal/      (Linux)
+│   ├── smartLoad-UI.exe + _internal/  (Windows)
+│   └── smartLoad-UI.app               (macOS, Apple silicon)
 ├── profiles/                    (shipped aircraft profiles, *.json)
+├── README.md, USER_GUIDE.md, CHANGELOG.md, LICENSE
 ├── smartLoad.json               (plugin configuration, created on first start)
-└── smartLoad.log                (own log file, overwritten on each start)
+├── smartLoad.log                (own log file, overwritten on each start)
+└── smartLoad-UI.log             (output of the control window started by
+                                  the plugin; Linux/macOS)
 ```
+
+Decision 2026-11-24 (user): **one zip per OS** with plugin and control
+window, unpacked as a whole into `Resources/plugins/`; the control window
+sits in `ui/` (not in `<os>_x64/`, where its libraries could be mixed up
+with the plugin's). X-Plane only loads `*.xpl` files, so `ui/` is ignored.
+The wheel stays for Intel Macs, other Python setups and a window on
+another computer. Updating: delete the old `smartLoad` folder first and
+keep `smartLoad.json` (stale files of an older window version otherwise
+remain in `ui/_internal`).
 
 Profiles can also be placed in the aircraft folder as
 `<aircraft folder>/smartLoad.json`. These have priority over shipped profiles.
@@ -240,8 +256,9 @@ Menu **Plugins → smartLoad** (M3): one item per command below (the menu
 shows key bindings), a separator, **Reset smartLoad (read aircraft and
 profile again)** – resets the turnaround and sets the aircraft up as at a
 flight start (empties it when parked); X-Plane itself is not reloaded –, **Run dataref
-probe (smartLoad.log)** and **Export aircraft profile** (9.4, M4). Later:
-- Start control window (launches the UI if a path is configured, O-6)
+probe (smartLoad.log)** and **Export aircraft profile** (9.4, M4). The
+first item is **Start control window** (command `smartLoad/start_ui`,
+12.6), followed by a separator.
 
 Commands report problems (e.g. "Start loading: No loadsheet set") as a
 warning event (`COMMAND_FAILED`) in the UI and the log.
@@ -250,6 +267,7 @@ X-Plane commands (bindable to keys/joystick buttons):
 
 | Command | Action |
 |---|---|
+| `smartLoad/start_ui` | Start the control window (12.6); not a turnaround command, so not in the protocol's `command` list |
 | `smartLoad/start` | Start loading the current loadsheet |
 | `smartLoad/pause_toggle` | Pause/resume all operations |
 | `smartLoad/deboard` | Start deboarding/unloading |
@@ -1015,6 +1033,10 @@ named. Unit conversion is done only in the UI.
 | `export_result` | `{file}`: the written profile skeleton |
 
 After `hello` the plugin sends `welcome`, `options`, `aircraft` and `state`.
+`options` also contains `ui: {auto_start}` (12.6). When the plugin stops
+(X-Plane quits, smartLoad is disabled or reloaded) it sends
+`bye {reason: "stopping"}` to all clients before closing the
+connections; the UI closes itself if `close_with_sim` is set (12.6).
 `state` is pushed at `state_push_hz` and right after every command.
 
 `state` payload (M1):
@@ -1258,7 +1280,8 @@ export are in the Options, M4.)
 Stored in `~/.config/smartLoad/settings.json` (platform-specific directory on
 Windows/macOS): plugin host/port, SimBrief ID, units, detail level, always
 on top, window geometry, `use_simbrief_weights`, `split_simbrief_bags`,
-`show_loadsheet_on_complete`. Default weights live in the plugin options.
+`show_loadsheet_on_complete`, `close_with_sim` (12.6). Default weights live
+in the plugin options.
 
 Offline (O-14): the UI keeps the last `options` message in its settings
 (`plugin_options`) and shows these values read-only with the note "Not
@@ -1279,6 +1302,59 @@ maximums; underload = min(MZFW + TOF, MTOW, MLW + trip) − TOW with the
 limiting maximum marked `L`; pax/bag/freight counts, block and taxi fuel,
 standard weights; a warning line if a limit is exceeded. Weights in kg or
 lb as selected in the UI.
+
+### 12.6 Start from X-Plane (O-6)
+
+Decisions 2026-11-24 (user): the window can be started from X-Plane, by
+hand and automatically; it is never started twice; when X-Plane quits it
+stays open and shows "Not connected" by default, closing is an option.
+
+- **By hand:** menu Plugins → smartLoad → Start control window, or the
+  command `smartLoad/start_ui` (key/joystick). It always starts a
+  program; if a window is already open, the new one raises it and exits.
+- **Automatically:** option `ui.auto_start` (plugin, default off; Options
+  → Other → "Start this window with each flight"). 5 s after a flight is
+  loaded (`XPLM_MSG_PLANE_LOADED` / `AIRPORT_LOADED`; the first loop
+  after loading counts at most 0.5 s), unless a window started by the
+  plugin still runs or any client is connected – a window that is open
+  gets 5 s to reconnect.
+- **Program:** the bundled app `ui/smartLoad-UI[.exe]` or
+  `ui/smartLoad-UI.app/Contents/MacOS/smartLoad-UI`, started with
+  `--host 127.0.0.1 --port <plugin port>`. `ui.command` in
+  `smartLoad.json` replaces it (for the wheel, e.g. Intel Macs or
+  `~/venv/bin/smartload-ui`): run with `/bin/sh -c` (Linux/macOS) or as
+  a command line (Windows), without extra arguments. `ui.command` is
+  **only read from the file**: `set_options` ignores it and `options`
+  does not contain it – with `allow_lan` a client could otherwise run any
+  program on the sim computer.
+- **Clean start (Linux/macOS):** `posix_spawn` in its own process group,
+  default signals, stdin `/dev/null`, stdout/stderr appended to
+  `smartLoad-UI.log` (emptied when no started window runs). No file
+  descriptors are inherited (Linux: close action for every entry of
+  `/proc/self/fd`; macOS: `POSIX_SPAWN_CLOEXEC_DEFAULT`), so the window
+  never keeps port 52525 or X-Plane's Web API port open; our own sockets
+  are close-on-exec as well. The environment is passed without
+  `LD_PRELOAD`, `LD_LIBRARY_PATH`, `DYLD_*` library paths, `PYTHONHOME`,
+  `PYTHONPATH`, `QT_PLUGIN_PATH`, `QT_QPA_PLATFORM_PLUGIN_PATH` (Steam
+  runtime and overlay would break the bundled Qt). A lost execute bit
+  (some unzip tools) is set again. **Windows:** `CreateProcessW` without
+  handle inheritance (sockets not inheritable either), no console window.
+- **Tracking:** up to 4 started processes (reaped with `waitpid`; if
+  X-Plane ignores `SIGCHLD`, `kill(pid, 0)`); they keep running when the
+  plugin stops. Errors (app missing, not executable, wrong CPU) go to
+  `smartLoad.log` with the hint to set `ui.command`.
+- **Single instance (UI):** a local socket `smartLoad-UI-<user>`
+  (`QLocalServer`, user access only). A second start sends `raise` and
+  exits with 0; the first restores, raises and activates its window
+  (window managers may refuse to activate). Socket files left by a crash
+  are removed.
+- **Closing:** UI option `close_with_sim` (Options → Other → Window →
+  "Close when X-Plane quits", default off): on `bye` the window saves its
+  settings and closes; otherwise it logs "X-Plane stopped smartLoad" and
+  keeps trying to reconnect.
+- macOS: the apps are not signed; after unzipping a quarantined download
+  Gatekeeper may block the start from X-Plane as well, see the user
+  guide. smartLoad does not remove the quarantine flag by itself.
 
 ---
 
@@ -1318,9 +1394,16 @@ lb as selected in the UI.
     "default_pax_weight_kg": 84,
     "default_bag_weight_kg": 15,
     "bags_per_pax": 1.0
+  },
+  "ui": {
+    "auto_start": false,
+    "command": ""
   }
 }
 ```
+
+`ui` = start of the control window (12.6); `command` is only read from
+this file.
 
 `sequence`: `realistic` (7.1) or `parallel`. `auto` = ground services
 (section 8). The UI changes both sections with `set_options`; `options`
@@ -1408,8 +1491,10 @@ workflows (`workflow_call`).
 
 **Release** (`.github/workflows/release.yml`, 2026-10-27, M6): on a tag
 `vX.Y.Z` that matches `VERSION` – full CI, control window as PyInstaller
-apps (Linux x64, Windows x64, macOS arm64) and as wheel/sdist, the three
-plugin builds merged into one `smartLoad-X.Y.Z-plugin.zip`, checksums;
+apps (Linux x64, Windows x64, macOS arm64) and as wheel/sdist; one zip
+per OS (`smartLoad-X.Y.Z-linux-x64.zip`, `-windows-x64.zip`, `-macos.zip`)
+with the plugin for that OS and the app in `smartLoad/ui/` (5.1, since
+2026-11-24), checksums;
 creates a **draft** GitHub release (pre-release below 1.0) with the text
 from `CHANGELOG.md`. Run by hand it builds everything without a release
 (artifact `release-preview-…`). Procedure: `docs/RELEASING.md`. Version
@@ -1460,8 +1545,8 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | O-3 | XP12 default chocks/GPU | Solved: XP12 ground services (8.6). Still to check: aircraft where the GPU cart cannot be called (`sim/cockpit2/electrical/GPU_can_be_called_for` = 0). |
 | O-4 | Chocks removal rule | Parking brake transition + beacon rule (8.3) to be checked in practice. |
 | O-5 | CG / %MAC | ToLiss: `AirbusFBW/CGLocationPercent`, sent as `cg_mac_pct` in the state (M5). Generic: open – needs LEMAC and MAC length in X-Plane coordinates (`acf_cgZ_original` + `cgz_ref_to_default`), which profile authors can hardly provide. |
-| O-6 | Start of UI from plugin | Launching the Python UI from the X-Plane menu (nice to have). |
-| O-7 | UI packaging | Done 2026-10-27: PyInstaller apps (Linux, Windows, macOS arm64, unsigned) and wheel. Open: signing/notarising, Intel Mac app, smaller app (Qt modules not used, ~170 MB unpacked). |
+| O-6 | Start of UI from plugin | Done 2026-11-24 (12.6): menu item, command `smartLoad/start_ui`, option "start with each flight", single instance, `bye` + option to close with X-Plane. **To verify in the sim** (Linux via Steam, Windows, macOS). |
+| O-7 | UI packaging | Done 2026-10-27: PyInstaller apps (Linux, Windows, macOS arm64, unsigned) and wheel. 2026-11-24: one zip per OS with plugin and window (5.1). Open: signing/notarising, Intel Mac app, smaller app (Qt modules not used, ~170 MB unpacked, Linux zip ~110 MB). |
 | O-8 | Generic datarefs | All names in 8.1 and 9.3 (incl. `acf_tank_X`, `ENGN_running`) to be verified in T1. |
 | O-9 | UI layout | Done 2026-10-26: tabs + Options window (12.2). |
 | O-10 | Always on top under Wayland (v1.1) | KWin ignores Qt's stay-on-top hint for Wayland windows (tested 2026-10-26, KDE Plasma): the option has no effect there. Workarounds today: KDE "Keep Above Others" (Alt+F3) / window rule, or `QT_QPA_PLATFORM=xcb`. Works on X11, Windows, macOS (to verify). |

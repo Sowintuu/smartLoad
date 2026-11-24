@@ -1,8 +1,9 @@
 # smartLoad release: on a tag vX.Y.Z (matching the VERSION file) build the
 # plugin for all platforms (full CI first), the control window as
-# standalone apps and as wheel, and create a DRAFT GitHub release with all
-# files. Versions below 1.0 are marked as pre-release. Publishing the draft
-# is done by hand after testing (docs/RELEASING.md).
+# standalone apps and as wheel, and create a DRAFT GitHub release with one
+# zip per OS (plugin + control window in smartLoad/ui/, docs/SPEC.md 5.1)
+# and the wheel. Versions below 1.0 are marked as pre-release. Publishing
+# the draft is done by hand after testing (docs/RELEASING.md).
 #
 # Run by hand (Actions → Release → Run workflow) it builds everything and
 # keeps the files as a workflow artifact, without creating a release.
@@ -71,6 +72,9 @@ jobs:
           --osx-bundle-identifier org.smartload.ui
           --paths ui ui/packaging/smartload_ui_launcher.py
 
+      # The app goes into smartLoad/ui/ of the OS zip (assemble job). A tar
+      # keeps file modes and the symlinks inside the macOS app, which
+      # upload-artifact would lose.
       - name: Package (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -80,27 +84,28 @@ jobs:
             libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 \
             libglib2.0-0
           dist/smartLoad-UI/smartLoad-UI --version
-          cp LICENSE dist/smartLoad-UI/
-          tar -C dist -czf "smartLoad-UI-$VERSION-${{ matrix.platform }}.tar.gz" smartLoad-UI
+          tar -C dist/smartLoad-UI -cf "ui-${{ matrix.platform }}.tar" .
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
         shell: bash
         run: |
           test -f dist/smartLoad-UI/smartLoad-UI.exe
-          cp LICENSE dist/smartLoad-UI/
-          cd dist && 7z a -tzip "../smartLoad-UI-$VERSION-${{ matrix.platform }}.zip" smartLoad-UI
+          tar -C dist/smartLoad-UI -cf "ui-${{ matrix.platform }}.tar" .
 
       - name: Package (macOS)
         if: runner.os == 'macOS'
         run: |
           dist/smartLoad-UI.app/Contents/MacOS/smartLoad-UI --version
-          ditto -c -k --keepParent dist/smartLoad-UI.app "smartLoad-UI-$VERSION-${{ matrix.platform }}.zip"
+          # No AppleDouble files (._*): they would break the app's
+          # (ad-hoc) signature, without which Apple silicon refuses it.
+          COPYFILE_DISABLE=1 tar --no-mac-metadata -C dist \
+            -cf "ui-${{ matrix.platform }}.tar" smartLoad-UI.app
 
       - uses: actions/upload-artifact@v4
         with:
           name: ui-app-${{ matrix.platform }}
-          path: smartLoad-UI-*
+          path: ui-${{ matrix.platform }}.tar
 
   wheel:
     needs: version
@@ -137,25 +142,46 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           pattern: smartLoad-plugin-*
-          path: stage/smartLoad
+          path: plugin-all
           merge-multiple: true
 
       - name: Control window builds
         uses: actions/download-artifact@v4
         with:
-          pattern: ui-*
-          path: release
+          pattern: ui-app-*
+          path: ui-apps
           merge-multiple: true
 
-      - name: Plugin zip
+      - name: Wheel
+        uses: actions/download-artifact@v4
+        with:
+          name: ui-wheel
+          path: release
+
+      # One zip per OS: smartLoad/ with the plugin for that OS, the
+      # profiles, the control window in ui/ and the docs. Linux/Windows:
+      # symlinks are stored as files (not every unzip tool restores
+      # them); macOS keeps them (-y), the app bundle needs them. File
+      # modes are stored as well (the plugin sets a lost execute bit).
+      - name: OS zips
         run: |
-          for dir in lin_x64 win_x64 mac_x64; do
-            test -f "stage/smartLoad/$dir/smartLoad.xpl"
+          mkdir -p release
+          for entry in linux-x64:lin_x64:linux-x64:-qr \
+                       windows-x64:win_x64:windows-x64:-qr \
+                       macos:mac_x64:macos-arm64:-qry; do
+            IFS=: read -r name xpl ui zipflags <<< "$entry"
+            root="stage/$name/smartLoad"
+            test -f "plugin-all/$xpl/smartLoad.xpl"
+            mkdir -p "$root/ui"
+            cp -r "plugin-all/$xpl" "plugin-all/profiles" "$root/"
+            tar -C "$root/ui" -xf "ui-apps/ui-$ui.tar"
+            cp LICENSE CHANGELOG.md README.md "$root/"
+            cp docs/USER_GUIDE.md "$root/USER_GUIDE.md"
+            (cd "stage/$name" && zip "$zipflags" "../../release/smartLoad-$VERSION-$name.zip" smartLoad)
           done
-          cp LICENSE CHANGELOG.md stage/smartLoad/
-          cp README.md stage/smartLoad/README.md
-          cp docs/USER_GUIDE.md stage/smartLoad/USER_GUIDE.md
-          (cd stage && zip -qr "../release/smartLoad-$VERSION-plugin.zip" smartLoad)
+          test -x stage/linux-x64/smartLoad/ui/smartLoad-UI
+          test -f stage/windows-x64/smartLoad/ui/smartLoad-UI.exe
+          test -x stage/macos/smartLoad/ui/smartLoad-UI.app/Contents/MacOS/smartLoad-UI
           ls -l release
           (cd release && sha256sum * > SHA256SUMS.txt)
           python3 scripts/release/release_notes.py "$VERSION" > notes.md

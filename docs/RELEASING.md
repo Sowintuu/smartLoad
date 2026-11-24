@@ -26,8 +26,8 @@ The version lives in two places, kept equal by
    git push origin v0.1.1
    ```
 6. The **Release** workflow runs the full CI, builds the control window
-   (Linux, Windows, macOS Apple silicon, wheel), puts the three plugin
-   builds into one zip and creates a **draft** release (marked
+   (Linux, Windows, macOS Apple silicon, wheel), puts plugin and window
+   for each system into one zip and creates a **draft** release (marked
    *pre-release* below 1.0).
 7. Download the files from the draft, test them (`docs/TESTPLAN.md`),
    then press **Publish release** on GitHub. If something is wrong: delete
@@ -37,12 +37,16 @@ The version lives in two places, kept equal by
 
 | File | Content |
 |---|---|
-| `smartLoad-X.Y.Z-plugin.zip` | `smartLoad/` with `lin_x64/`, `win_x64/`, `mac_x64/` (universal), `profiles/`, README, user guide, changelog, license |
-| `smartLoad-UI-X.Y.Z-linux-x64.tar.gz` | control window, PyInstaller folder build |
-| `smartLoad-UI-X.Y.Z-windows-x64.zip` | control window, `smartLoad-UI.exe` |
-| `smartLoad-UI-X.Y.Z-macos-arm64.zip` | `smartLoad-UI.app` (Apple silicon only; Intel Macs: wheel) |
+| `smartLoad-X.Y.Z-linux-x64.zip` | `smartLoad/` with `lin_x64/`, `ui/` (control window, PyInstaller folder build), `profiles/`, README, user guide, changelog, license |
+| `smartLoad-X.Y.Z-windows-x64.zip` | same with `win_x64/` and `ui/smartLoad-UI.exe` |
+| `smartLoad-X.Y.Z-macos.zip` | same with `mac_x64/` (universal) and `ui/smartLoad-UI.app` (Apple silicon only; Intel Macs: wheel + `ui.command`) |
 | `smartload_ui-X.Y.Z-py3-none-any.whl`, `smartload_ui-X.Y.Z.tar.gz` | control window as Python package |
 | `SHA256SUMS.txt` | checksums |
+
+The Linux and Windows zips store symlinks as files (not every unzip tool
+restores symlinks); the macOS zip keeps them (`zip -y`), the app bundle
+needs them. Check after a release build: unzip the Linux zip with a
+plain tool, start the window from X-Plane.
 
 The apps are not signed or notarised (Windows SmartScreen and macOS
 Gatekeeper warn on the first start). PyInstaller is pinned in

@@ -30,6 +30,7 @@ void client_send(test_client *c, const char *text);
 /*
  * Ticks the app until a complete line is received, then parses it.
  * Returns NULL on timeout or if the peer closed (*closed is set then).
+ * app may be NULL (only reads).
  */
 cJSON *client_recv(test_client *c, sl_app *app, int *closed);
 const char *msg_type(const cJSON *msg);

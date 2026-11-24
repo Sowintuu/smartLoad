@@ -25,6 +25,10 @@ First test release.
   on.
 - X-Plane commands and datarefs (`smartLoad/…`), Plugins menu, dataref
   probe and profile export.
+- Starts the control window: Plugins → smartLoad → Start control window,
+  command `smartLoad/start_ui`, or with each flight (option). Never twice;
+  `ui.command` in `smartLoad.json` starts another program instead (e.g. the
+  wheel). Sends `bye` when it stops.
 
 ### Control window
 - SimBrief import (Pilot ID or username), weight limits from the aircraft
@@ -32,3 +36,10 @@ First test release.
 - Simple, Standard and Expert detail levels; tabs Load, Weights, Cabin &
   doors; Options window (options shown read-only while not connected).
 - Status dots for chocks, GPU and doors; kg / lbs.
+- Only one window: a second start brings the open one to the front.
+  Option "Close when X-Plane quits" (default: stays open, not connected).
+
+### Packaging
+- One zip per system (Linux, Windows, macOS) with plugin, profiles and
+  control window (`smartLoad/ui/`); unpack it into `Resources/plugins/`.
+  The control window is also available as Python wheel.

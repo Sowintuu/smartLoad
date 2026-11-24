@@ -9,6 +9,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 static void test_defaults(void)
@@ -137,8 +138,54 @@ static void test_loading_options(void)
     CHECK(sl_config_apply(&cfg, NULL) == -1);
 }
 
+static void test_ui_options(void)
+{
+    char dir[] = "/tmp/smartload_test_XXXXXX";
+    char path[256];
+    sl_config cfg;
+    cJSON *json;
+    const cJSON *ui;
+
+    sl_config_defaults(&cfg);
+    CHECK(cfg.ui_auto_start == 0);
+    CHECK(cfg.ui_command[0] == '\0');
+    CHECK(sl_config_parse(&cfg, "{\"ui\": {\"auto_start\": true,"
+                                " \"command\": \"smartload-ui --debug\"}}")
+          == 0);
+    CHECK(cfg.ui_auto_start == 1);
+    CHECK(strcmp(cfg.ui_command, "smartload-ui --debug") == 0);
+
+    /* The command is not part of the options sent to clients. */
+    json = sl_config_options_json(&cfg);
+    ui = cJSON_GetObjectItemCaseSensitive(json, "ui");
+    CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(ui, "auto_start")));
+    CHECK(cJSON_GetObjectItemCaseSensitive(ui, "command") == NULL);
+    cJSON_Delete(json);
+
+    /* ... but it is kept in the file. */
+    if (mkdtemp(dir) == NULL) {
+        CHECK(!"mkdtemp failed");
+        return;
+    }
+    snprintf(path, sizeof(path), "%s/smartLoad.json", dir);
+    CHECK(sl_config_save(&cfg, path) == 0);
+    sl_config_defaults(&cfg);
+    CHECK(sl_config_load(&cfg, path) == 0);
+    CHECK(cfg.ui_auto_start == 1);
+    CHECK(strcmp(cfg.ui_command, "smartload-ui --debug") == 0);
+    remove(path);
+    rmdir(dir);
+
+    json = cJSON_Parse("{\"ui\": {\"command\": 5, \"auto_start\": 1}}");
+    CHECK(sl_config_apply(&cfg, json) == 2);
+    cJSON_Delete(json);
+    CHECK(strcmp(cfg.ui_command, "smartload-ui --debug") == 0);
+    CHECK(sl_config_parse(&cfg, "{\"ui\": []}") == 0);
+}
+
 void test_config(void)
 {
+    test_ui_options();
     test_loading_options();
     test_defaults();
     test_parse();

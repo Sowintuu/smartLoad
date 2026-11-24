@@ -1391,6 +1391,9 @@ static void handle_set_options(sl_app *app, int client_id,
     cfg.allow_lan = app->cfg.allow_lan;
     cfg.state_push_hz = app->cfg.state_push_hz;
     cfg.log_level = app->cfg.log_level;
+    /* A client (possibly from the LAN) must never choose a program that
+     * runs on this computer. */
+    memcpy(cfg.ui_command, app->cfg.ui_command, sizeof(cfg.ui_command));
     app->cfg = cfg;
     turn_options(app, &topt);
     sl_turn_set_options(&app->turn, &topt);
@@ -1639,8 +1642,17 @@ sl_app *sl_app_create(const sl_config *cfg, const sl_sim_io *sim,
 
 void sl_app_destroy(sl_app *app)
 {
+    cJSON *bye;
+
     if (app == NULL) {
         return;
+    }
+    if (app->net != NULL) {
+        /* Lets the control window close itself if the user wants that. */
+        bye = cJSON_CreateObject();
+        cJSON_AddStringToObject(bye, "reason", "stopping");
+        broadcast_msg(app, "bye", bye);
+        sl_net_flush(app->net);
     }
     sl_net_destroy(app->net);
     cJSON_Delete(app->sheet_flight);
@@ -2103,4 +2115,14 @@ void sl_app_status(const sl_app *app, sl_status *out)
 uint16_t sl_app_port(const sl_app *app)
 {
     return app->net != NULL ? sl_net_port(app->net) : 0;
+}
+
+int sl_app_client_count(const sl_app *app)
+{
+    return app != NULL ? sl_net_client_count(app->net) : 0;
+}
+
+const sl_config *sl_app_config(const sl_app *app)
+{
+    return &app->cfg;
 }

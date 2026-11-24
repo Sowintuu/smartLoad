@@ -1,7 +1,8 @@
 """Options window content: settings that do not change every flight.
 
-Tabs: Loading and Ground services (plugin options, set_options), Window
-(UI settings), Diagnostics (adapter override, raw inputs, probe, export).
+Tabs: Loading and Ground services (plugin options, set_options), Other
+(UI settings; start from X-Plane is a plugin option), Diagnostics (adapter
+override, raw inputs, probe, export).
 """
 
 from PySide6.QtCore import Signal
@@ -195,16 +196,20 @@ class OptionsView(QWidget):
             "then loads passengers with the standard weight and puts the "
             "rest into bags, so the total stays the same.")
         self.show_loadsheet = QCheckBox("Show final loadsheet automatically")
+        self.close_with_sim = QCheckBox("Close when X-Plane quits")
+        self.close_with_sim.setToolTip(
+            "Also when smartLoad is disabled in X-Plane. Off: the window "
+            "stays open and shows \"Not connected\"")
         for box_widget, attr in ((self.use_sb_weights,
                                   "use_simbrief_weights"),
                                  (self.split_bags, "split_simbrief_bags"),
                                  (self.show_loadsheet,
-                                  "show_loadsheet_on_complete")):
+                                  "show_loadsheet_on_complete"),
+                                 (self.close_with_sim, "close_with_sim")):
             box_widget.setChecked(getattr(settings, attr))
             box_widget.toggled.connect(
                 lambda on, a=attr: self._set_ui_option(a, on))
-            (ui_form if attr == "show_loadsheet_on_complete"
-             else sb_form).addRow(box_widget)
+            (sb_form if "simbrief" in attr else ui_form).addRow(box_widget)
         units_row = QHBoxLayout()
         self.unit_buttons = {}
         group = QButtonGroup(self)
@@ -224,7 +229,21 @@ class OptionsView(QWidget):
                                "\"Keep Above Others\" of the window menu)")
         self.on_top.toggled.connect(self.on_top_toggled)
         ui_form.addRow(self.on_top)
-        self.tabs.addTab(_page(sb_box, ui_box), "Other")
+        start_box = QGroupBox("Start from X-Plane")
+        start_layout = QVBoxLayout(start_box)
+        self.auto_start = QCheckBox("Start this window with each flight")
+        self.auto_start.setToolTip(
+            "X-Plane starts the window a few seconds after a flight is "
+            "loaded, unless it is already open. By hand: Plugins → "
+            "smartLoad → Start control window, or the command "
+            "smartLoad/start_ui")
+        self.auto_start.toggled.connect(
+            lambda on: self._send({"ui": {"auto_start": on}}))
+        start_layout.addWidget(self.auto_start)
+        self.start_box = start_box
+        self.start_note = _note()
+        self.tabs.addTab(_page(sb_box, ui_box, self.start_note, start_box),
+                         "Other")
 
         diag_box = QGroupBox("Diagnostics")
         diag = QVBoxLayout(diag_box)
@@ -272,6 +291,7 @@ class OptionsView(QWidget):
         editable = connected and self._have_options
         self.loading_box.setEnabled(editable)
         self.auto_box.setEnabled(editable)
+        self.start_box.setEnabled(editable)
         self.diag_box.setEnabled(connected)
         if connected:
             text = "" if self._have_options else "Waiting for the plugin..."
@@ -281,7 +301,7 @@ class OptionsView(QWidget):
         else:
             text = ("Not connected: the options appear when smartLoad "
                     "runs in X-Plane.")
-        for note in (self.loading_note, self.auto_note):
+        for note in (self.loading_note, self.auto_note, self.start_note):
             note.setText(text)
             note.setVisible(bool(text))
         self.diag_note.setText("Not connected." if not connected else "")
@@ -344,7 +364,8 @@ class OptionsView(QWidget):
         loading = options.get("loading") or {}
         autos = options.get("auto") or {}
         widgets = ([b[0] for b in self.bindings]
-                   + [self.continue_paused, self.deboard_delay]
+                   + [self.continue_paused, self.deboard_delay,
+                      self.auto_start]
                    + list(self.auto_checks.values()))
         for widget in widgets:
             widget.blockSignals(True)
@@ -371,6 +392,8 @@ class OptionsView(QWidget):
             check.setChecked(bool(autos.get(key)))
         if "deboard_delay_s" in autos:
             self.deboard_delay.setValue(int(autos["deboard_delay_s"]))
+        self.auto_start.setChecked(
+            bool((options.get("ui") or {}).get("auto_start")))
         for widget in widgets:
             widget.blockSignals(False)
         self._have_options = True

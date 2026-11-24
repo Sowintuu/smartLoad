@@ -28,6 +28,7 @@ int main(void)
         {"profile", test_profile},
         {"protocol", test_protocol},
         {"turn", test_turn},
+        {"ui_launch", test_ui_launch},
         {"app", test_app},
     };
     size_t i;

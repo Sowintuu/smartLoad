@@ -153,6 +153,20 @@ struct sl_net {
     void *user;
 };
 
+/* Started programs (the control window, docs/SPEC.md 12.6) must not
+ * inherit our sockets, or the port stays in use after X-Plane quits. */
+static void set_no_inherit(sl_sock fd)
+{
+#if defined(_WIN32)
+    SetHandleInformation((HANDLE)fd, HANDLE_FLAG_INHERIT, 0);
+#else
+    int flags = fcntl(fd, F_GETFD, 0);
+    if (flags >= 0) {
+        fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+    }
+#endif
+}
+
 static void set_nosigpipe(sl_sock fd)
 {
 #if defined(SO_NOSIGPIPE)
@@ -204,6 +218,7 @@ sl_net *sl_net_create(const char *bind_addr, uint16_t port,
         free(net);
         return NULL;
     }
+    set_no_inherit(net->listen_fd);
 #if !defined(_WIN32)
     /* On Windows SO_REUSEADDR would let a second process steal the port. */
     set_opt(net->listen_fd, SOL_SOCKET, SO_REUSEADDR, 1);
@@ -342,6 +357,7 @@ static void accept_clients(sl_net *net)
         if (fd == SL_BAD_SOCK) {
             return; /* EAGAIN or error: try again next poll */
         }
+        set_no_inherit(fd);
         for (i = 0; i < SL_NET_MAX_CLIENTS; i++) {
             if (net->clients[i].fd == SL_BAD_SOCK) {
                 slot = &net->clients[i];
@@ -546,4 +562,19 @@ int sl_net_client_count(const sl_net *net)
 uint16_t sl_net_port(const sl_net *net)
 {
     return net != NULL ? net->port : 0;
+}
+
+void sl_net_flush(sl_net *net)
+{
+    int i;
+
+    if (net == NULL) {
+        return;
+    }
+    for (i = 0; i < SL_NET_MAX_CLIENTS; i++) {
+        sl_client *c = &net->clients[i];
+        if (c->fd != SL_BAD_SOCK) {
+            (void)client_flush(c);
+        }
+    }
 }
