@@ -46,6 +46,7 @@ typedef struct sl_turn {
     int sheet_pending;   /* stored, applied when possible */
     int time_factor;     /* 1, 2, 5, 10; 0 = instant */
     double arrival_timer;
+    int hold_arrival;    /* arrival rule waits (pushback, set by caller) */
     const char *blocked[SL_OP_COUNT];  /* last reported block reasons */
     int fuel_belt_warning;  /* fuelling, pax on board, seat belt signs on */
     sl_event_cb on_event;

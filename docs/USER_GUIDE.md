@@ -47,8 +47,9 @@ e.g. "ToLiss A319 (A319) · toliss adapter · profile ToLiss A319 (untested)".
 
 1. **Start at a gate**, engines off. smartLoad empties the cabin and holds
    (fuel stays; option "Empty aircraft when loaded"), places the chocks,
-   orders the GPU and docks the jetway (see "Jetways" below). On a ToLiss it
-   also takes over the doors (all closed).
+   orders the GPU and docks the jetway (see "Jetways" below). With the
+   chocks in place it releases the parking brake (set it again before
+   pushback). On a ToLiss it also takes over the doors (all closed).
 2. **Plan the load**: enter your SimBrief Pilot ID and press **Fetch**, or
    type passengers, cargo and block fuel. The SimBrief values only fill the
    form; you can change everything.
@@ -67,6 +68,7 @@ e.g. "ToLiss A319 (A319) · toliss adapter · profile ToLiss A319 (untested)".
    - Boarding complete and all passenger doors closed → jetway retracted
      after 1–2 minutes.
    - Beacon on → chocks, GPU and jetway removed.
+   - With Better Pushback: see "Pushback" below.
 6. **Arrival**: stopped with parking brake set, engines and beacon off for
    10 s → chocks, then GPU, and the jetway docks after 30–90 s;
    deboarding starts automatically after 60 s (option), but not before the
@@ -98,6 +100,37 @@ be controlled from outside; use openSAM instead.
 - Options (Options → Ground services): "Arrival: dock jetway after engine
   shutdown", "Departure: retract jetway when boarded and doors closed";
   "Flight start" and "beacon on" cover the jetway as well.
+
+## Pushback (Better Pushback)
+
+If the Better Pushback plugin is installed, smartLoad calls the pushback
+truck for you. Without it the **Pushback** group on the Load tab only says
+"Better Pushback not available".
+
+1. Press **Plan pushback** at any time before departure (e.g. during
+   boarding). Better Pushback's planner opens in X-Plane: draw your route
+   and close the planner. (Better Pushback does not tell smartLoad whether a
+   route was drawn; without one it opens the planner again when the truck
+   comes.)
+2. The truck is called when loading is complete, chocks and GPU are
+   removed, the jetway has started to retract (if there is one), the
+   aircraft is stopped and the parking brake is set. The group shows what
+   it is still waiting for.
+3. The truck drives up and connects at once ("Connected – release the
+   parking brake to start the pushback").
+4. **You release the parking brake** to start the pushback. smartLoad never
+   moves the parking brake for the pushback.
+5. At the end of the route set the parking brake. smartLoad then gives
+   Better Pushback the "OK to disconnect" itself, and the status shows
+   "Released – pin shown on the left/right" when the driver shows the pin.
+
+**Cancel pushback** stops it (before the truck is called it only forgets
+the plan). A pushback started from Better Pushback's own menu is only
+shown. While the truck is there no chocks can be placed, and after a
+pushback the arrival rule waits until the engines have run. Switch the
+control off in Options → Ground services ("Departure: control Better
+Pushback"). Commands: `smartLoad/pushback_plan`,
+`smartLoad/pushback_cancel`.
 
 ## The window
 

@@ -422,8 +422,59 @@ static void test_jetway_rules(void)
     CHECK(!g.items[SL_GROUND_JETWAY].on);
 }
 
+/* Flight start on the chocks: parking brake released once (8.5). */
+static void test_session_brake(void)
+{
+    sl_ground g;
+    events ev;
+    sl_ground_inputs in = inputs(SL_STATE_IDLE, k_parked, 1);
+
+    make_ground(&g, &ev, SL_STATE_IDLE);
+    CHECK(sl_ground_step(&g, 0.1, &in) & SL_GROUND_RELEASE_BRAKE);
+    CHECK(count(&ev, "BRAKE_RELEASED") == 1);
+    CHECK(!(run(&g, &in, 5.0) & SL_GROUND_RELEASE_BRAKE));
+
+    /* Brake already released, or the option off: nothing. */
+    make_ground(&g, &ev, SL_STATE_IDLE);
+    in.phase.parking_brake = 0;
+    CHECK(!(run(&g, &in, 1.0) & SL_GROUND_RELEASE_BRAKE));
+    in.phase.parking_brake = 1;
+    memset(&ev, 0, sizeof(ev));
+    sl_ground_init(&g, &g.opt, 3, on_event, &ev);
+    g.opt.session_start = 0;
+    sl_ground_reset(&g, SL_STATE_IDLE, &k_parked);
+    CHECK(!(run(&g, &in, 1.0) & SL_GROUND_RELEASE_BRAKE));
+    /* Starting in the air: nothing. */
+    make_ground(&g, &ev, SL_STATE_DEPARTED);
+    in.state = SL_STATE_DEPARTED;
+    CHECK(!(run(&g, &in, 1.0) & SL_GROUND_RELEASE_BRAKE));
+}
+
+/* Pushback truck called: no chocks, neither manual nor automatic. */
+static void test_no_chocks(void)
+{
+    sl_ground g;
+    events ev;
+    sl_ground_inputs in = inputs(SL_STATE_IDLE, k_parked, 1);
+
+    make_ground(&g, &ev, SL_STATE_IDLE);
+    sl_ground_set(&g, SL_GROUND_CHOCKS, 0);
+    g.no_chocks = 1;
+    sl_ground_set(&g, SL_GROUND_CHOCKS, 1);
+    CHECK(!g.items[SL_GROUND_CHOCKS].on);
+    in.state = SL_STATE_LOADED; /* would place them after 10-30 s */
+    run(&g, &in, 60.0);
+    CHECK(!g.items[SL_GROUND_CHOCKS].on);
+    CHECK(count(&ev, "CHOCKS_ON") == 0);
+    g.no_chocks = 0;
+    sl_ground_set(&g, SL_GROUND_CHOCKS, 1);
+    CHECK(g.items[SL_GROUND_CHOCKS].on);
+}
+
 void test_ground(void)
 {
+    test_session_brake();
+    test_no_chocks();
     test_jetway_rules();
     test_loaded_chocks_brake();
     test_session_and_manual();

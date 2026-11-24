@@ -147,7 +147,8 @@ class OptionsView(QWidget):
                 ("session_start_ground_services",
                  "Flight start: chocks, GPU and jetway when starting at a "
                  "gate",
-                 ""),
+                 "The parking brake is released once the chocks are in "
+                 "place"),
                 ("loaded_chocks_release_brake",
                  "Loading complete: set chocks, release parking brake",
                  "As in the Airbus procedure the aircraft then rests on the "
@@ -164,6 +165,10 @@ class OptionsView(QWidget):
                  "Departure: retract jetway when boarded and doors closed",
                  "1-2 min after boarding is complete and all passenger "
                  "doors are closed"),
+                ("pushback", "Departure: control Better Pushback",
+                 "Plan pushback in the Load tab; the truck is called once "
+                 "loading is complete, chocks and GPU are removed and the "
+                 "jetway retracts. The parking brake stays with the pilot"),
                 ("arrival_chocks",
                  "Arrival: set chocks after engine shutdown", ""),
                 ("arrival_gpu", "Arrival: set GPU after engine shutdown",

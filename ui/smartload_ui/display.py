@@ -126,7 +126,8 @@ def op_percent(op, current, target):
 
 # Status dots (O-16): placed / connected / open, moving, not set.
 DOT = "\u25cf"
-DOT_COLORS = {"set": "#2e9d4a", "moving": "#e67e22", "unset": "#9e9e9e"}
+DOT_COLORS = {"set": "#2e9d4a", "moving": "#e67e22", "unset": "#9e9e9e",
+              "failed": "#c0392b"}
 
 
 def ground_dot(on, pending):
@@ -162,6 +163,70 @@ def jetway_text(ground):
     if status == "none":
         return "No jetway at this stand"
     return "Jetway docked" if on else "Jetway retracted"
+
+
+# Better Pushback (SPEC 8.8.3): status -> text.
+PUSHBACK_TEXT = {
+    "unavailable": "Better Pushback not available",
+    "off": "Better Pushback control off (Options)",
+    "not_planned": "Not connected – not planned",
+    "waiting": "Waiting",
+    "driving_up": "Truck driving up",
+    "waiting_brake": "Truck waiting for the parking brake",
+    "connecting": "Connecting",
+    "connected": "Connected – release the parking brake to start the "
+                 "pushback",
+    "pushing": "Pushback in progress",
+    "stopped": "Pushback finished – set the parking brake",
+    "disconnecting": "Disconnecting",
+    "disconnected": "Disconnected",
+    "released": "Released – pin shown",
+    "failed": "Better Pushback did not start or stopped – see the X-Plane "
+              "message",
+}
+
+PUSHBACK_WAIT_TEXT = {
+    "loading": "loading", "chocks": "chocks", "gpu": "GPU",
+    "jetway": "jetway", "stopped": "aircraft stopped",
+    "parking_brake": "parking brake",
+}
+
+PUSHBACK_GREEN = ("connected", "released")
+PUSHBACK_GREY = ("unavailable", "off", "not_planned")
+
+
+def pushback_status(pushback):
+    """Status of the state's pushback object; older plugins: unavailable."""
+    return (pushback or {}).get("status") or "unavailable"
+
+
+def pushback_text(pushback):
+    """Status text of the pushback group."""
+    status = pushback_status(pushback)
+    text = PUSHBACK_TEXT.get(status, status)
+    if status == "waiting":
+        missing = [PUSHBACK_WAIT_TEXT.get(w, w)
+                   for w in pushback.get("waiting_for") or ()]
+        if missing:
+            text = "Waiting for: " + ", ".join(missing)
+    elif status == "released" and pushback.get("clear_side"):
+        text += f" on the {pushback['clear_side']}"
+    if (status not in PUSHBACK_GREY + ("waiting", "failed")
+            and not pushback.get("own", True)):
+        text += " (started in Better Pushback)"
+    return text
+
+
+def pushback_dot(pushback):
+    """Dot kind: connected / released green, failed red, idle grey."""
+    status = pushback_status(pushback)
+    if status in PUSHBACK_GREEN:
+        return "set"
+    if status == "failed":
+        return "failed"
+    if status in PUSHBACK_GREY:
+        return "unset"
+    return "moving"
 
 
 def door_dot(text):

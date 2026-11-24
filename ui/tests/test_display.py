@@ -106,3 +106,25 @@ def test_jetway():
     # No status from the sim: smartLoad's own state counts.
     assert display.jetway_dot({"jetway": True,
                                "jetway_status": "unknown"}) == "set"
+
+
+def test_pushback():
+    assert display.pushback_text({}) == "Better Pushback not available"
+    assert display.pushback_text(None) == "Better Pushback not available"
+    assert display.pushback_dot({}) == "unset"
+    waiting = {"status": "waiting", "own": False,
+               "waiting_for": ["loading", "gpu", "parking_brake"]}
+    assert (display.pushback_text(waiting)
+            == "Waiting for: loading, GPU, parking brake")
+    assert display.pushback_dot(waiting) == "moving"
+    connected = {"status": "connected", "own": True}
+    assert display.pushback_text(connected).startswith(
+        "Connected – release the parking brake")
+    assert display.pushback_dot(connected) == "set"
+    released = {"status": "released", "own": True, "clear_side": "left"}
+    assert (display.pushback_text(released)
+            == "Released – pin shown on the left")
+    pushing = {"status": "pushing", "own": False}
+    assert display.pushback_text(pushing) == (
+        "Pushback in progress (started in Better Pushback)")
+    assert display.pushback_dot({"status": "failed"}) == "failed"

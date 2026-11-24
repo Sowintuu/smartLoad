@@ -22,10 +22,12 @@ typedef struct sl_ground_options {
     int departure_gpu;     /* GPU off when EXT PWR is switched off */
     int departure_chocks;  /* chocks off when the parking brake is set */
     int remove_on_beacon;  /* chocks and GPU off when the beacon goes on */
-    int session_start;     /* chocks and GPU on when starting at a gate */
+    int session_start;     /* chocks and GPU on when starting at a gate,
+                              parking brake released */
     int loaded_chocks;     /* loading complete: chocks on, brake released */
     int arrival_jetway;    /* jetway docks after engine shutdown */
     int departure_jetway;  /* jetway retracts once boarded, doors closed */
+    int pushback;          /* control Better Pushback (8.8) */
 } sl_ground_options;
 
 typedef enum sl_ground_kind {
@@ -52,6 +54,9 @@ typedef struct sl_ground {
     int last_ext_pwr;       /* -1 unknown */
     int chocks_wait_brake;  /* chocks removal waits for the parking brake */
     int release_brake;      /* release the parking brake once chocked */
+    sl_state release_state; /* ... while the turnaround stays in it */
+    int no_chocks;          /* chocks cannot be placed (pushback truck
+                               called; set by caller) */
     int has_jetway;         /* jetways can be controlled (set by caller) */
     int jetway_rule_done;   /* departure rule ran or manual jetway change,
                                until the next state change */
@@ -73,7 +78,8 @@ typedef struct sl_ground_inputs {
 
 /* Result bits of sl_ground_step(). */
 #define SL_GROUND_DEBOARD_NOW 1
-/* Chocks are in place after loading: release the parking brake. */
+/* Chocks are in place at flight start or after loading: release the
+ * parking brake. */
 #define SL_GROUND_RELEASE_BRAKE 2
 
 void sl_ground_default_options(sl_ground_options *opt);
@@ -84,7 +90,8 @@ void sl_ground_init(sl_ground *g, const sl_ground_options *opt,
 
 /*
  * New aircraft or session: everything removed; parked at a gate (IDLE) with
- * session_start: chocks, GPU and (has_jetway) the jetway placed at once.
+ * session_start: chocks, GPU and (has_jetway) the jetway placed at once,
+ * and the parking brake is released on the chocks (next step).
  */
 void sl_ground_reset(sl_ground *g, sl_state state, const sl_phase *phase);
 

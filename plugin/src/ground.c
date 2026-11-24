@@ -48,6 +48,7 @@ void sl_ground_default_options(sl_ground_options *opt)
     opt->loaded_chocks = 1;
     opt->arrival_jetway = 1;
     opt->departure_jetway = 1;
+    opt->pushback = 1;
 }
 
 void sl_ground_init(sl_ground *g, const sl_ground_options *opt,
@@ -85,6 +86,9 @@ static void apply(sl_ground *g, sl_ground_kind kind, int on)
     item->timer = 0.0;
     if (kind == SL_GROUND_CHOCKS) {
         g->chocks_wait_brake = 0;
+        if (on && g->no_chocks) {
+            return;
+        }
     }
     if (item->on == on) {
         return;
@@ -102,6 +106,9 @@ static void schedule(sl_ground *g, sl_ground_kind kind, int on, double lo,
     sl_ground_item *item = &g->items[kind];
     double delay = sl_rng_range(&g->rng, lo, hi);
 
+    if (kind == SL_GROUND_CHOCKS && on && g->no_chocks) {
+        return;
+    }
     if (item->pending == on && item->timer <= delay) {
         return;
     }
@@ -136,6 +143,9 @@ void sl_ground_reset(sl_ground *g, sl_state state, const sl_phase *phase)
         g->items[SL_GROUND_CHOCKS].on = 1;
         g->items[SL_GROUND_GPU].on = 1;
         g->items[SL_GROUND_JETWAY].on = g->has_jetway;
+        /* As after loading: the aircraft rests on the chocks. */
+        g->release_brake = phase->on_ground;
+        g->release_state = state;
         SL_INFO("ground: chocks, GPU%s in place at session start",
                 g->has_jetway ? " and jetway" : "");
     }
@@ -217,6 +227,7 @@ static void on_state_change(sl_ground *g, sl_state from, sl_state to)
          * and the parking brake is released (brakes cool, no stress). */
         schedule(g, SL_GROUND_CHOCKS, 1, CHOCKS_ARRIVAL_S);
         g->release_brake = 1;
+        g->release_state = SL_STATE_LOADED;
         return;
     }
     if (from == SL_STATE_DEPARTED) {
@@ -307,7 +318,7 @@ int sl_ground_step(sl_ground *g, double dt, const sl_ground_inputs *in)
 
     if (g->release_brake) {
         const sl_ground_item *chocks = &g->items[SL_GROUND_CHOCKS];
-        if (in->state != SL_STATE_LOADED || chocks->pending == 0
+        if (in->state != g->release_state || chocks->pending == 0
             || !ph->on_ground) {
             g->release_brake = 0;
         } else if (chocks->on && chocks->pending < 0) {

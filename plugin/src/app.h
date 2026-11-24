@@ -71,6 +71,8 @@ typedef enum sl_command {
     SL_CMD_GPU_TOGGLE,
     SL_CMD_JETWAY_TOGGLE,
     SL_CMD_READY,
+    SL_CMD_PUSHBACK_PLAN,
+    SL_CMD_PUSHBACK_CANCEL,
     SL_CMD_COUNT
 } sl_command;
 

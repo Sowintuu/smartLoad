@@ -237,6 +237,30 @@ class LoadView(QWidget):
         self.standard_widgets.append(self.ready_button)
         layout.addWidget(ground_box)
 
+        pushback_box = QGroupBox("Pushback")
+        grid = QGridLayout(pushback_box)
+        self.pushback_dot = make_dot()
+        self.pushback_label = QLabel(display.pushback_text({}))
+        self.pushback_label.setWordWrap(True)
+        self.pushback_plan_button = QPushButton("Plan pushback")
+        self.pushback_plan_button.setToolTip(
+            "Opens the Better Pushback planner in X-Plane. The truck comes "
+            "once loading is complete, chocks and GPU are removed and the "
+            "jetway retracts; release the parking brake to push")
+        self.pushback_plan_button.clicked.connect(
+            lambda: self._command("pushback", {"action": "plan"},
+                                  "Plan pushback"))
+        self.pushback_cancel_button = QPushButton("Cancel pushback")
+        self.pushback_cancel_button.clicked.connect(
+            lambda: self._command("pushback", {"action": "cancel"},
+                                  "Cancel pushback"))
+        grid.addWidget(self.pushback_dot, 0, 0)
+        grid.addWidget(self.pushback_label, 0, 1, 1, 2)
+        grid.addWidget(self.pushback_plan_button, 1, 1)
+        grid.addWidget(self.pushback_cancel_button, 1, 2)
+        grid.setColumnStretch(1, 1)
+        layout.addWidget(pushback_box)
+
         progress_box = QGroupBox("Progress")
         grid = QGridLayout(progress_box)
         self.rows = {}
@@ -327,6 +351,7 @@ class LoadView(QWidget):
         self._update_buttons(connected, plugin_state, state)
         self._update_progress(state)
         self._update_ground(connected, plugin_state, state)
+        self._update_pushback(connected, state)
         self._update_summary(state)
 
     # ---- SimBrief ---------------------------------------------------------
@@ -522,6 +547,26 @@ class LoadView(QWidget):
         self.jetway_button.setText("Undock jetway" if on else "Dock jetway")
         self.jetway_button.setEnabled(connected and (
             on or plugin_state not in ("DEPARTED", None)))
+
+    def _update_pushback(self, connected, state):
+        pushback = state.get("pushback") or {}
+        status = display.pushback_status(pushback)
+        usable = connected and status not in ("unavailable", "off")
+        for widget in (self.pushback_dot, self.pushback_plan_button,
+                       self.pushback_cancel_button):
+            widget.setVisible(usable)
+        self.pushback_label.setText(display.pushback_text(pushback))
+        if not usable:
+            return
+        set_dot(self.pushback_dot, display.pushback_dot(pushback))
+        self.pushback_plan_button.setEnabled(
+            status in ("not_planned", "waiting", "released", "failed"))
+        self.pushback_plan_button.setText(
+            "Plan pushback again" if pushback.get("planned")
+            else "Plan pushback")
+        self.pushback_cancel_button.setEnabled(
+            bool(pushback.get("planned")) or status not in (
+                "not_planned", "released", "failed"))
 
     def _toggle_ground(self, kind):
         on = bool((self.state.get("ground") or {}).get(kind))

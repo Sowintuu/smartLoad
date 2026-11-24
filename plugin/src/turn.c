@@ -473,7 +473,7 @@ static void update_phase(sl_turn *t, double dt, const sl_phase *phase)
         break;
     case SL_STATE_DEPARTED:
         if (stopped && phase->parking_brake && !phase->engines_running
-            && !phase->beacon) {
+            && !phase->beacon && !t->hold_arrival) {
             t->arrival_timer += dt;
             if (t->arrival_timer >= t->opt.arrival_debounce_s) {
                 t->arrival_timer = 0.0;

@@ -226,8 +226,10 @@ def test_ground_services_turnaround(qapp, devhost, tmp_settings):
     window = make_window(devhost.port, detail_level="standard")
     view = window.view
     assert wait_until(lambda: window.options_view.plugin_options_editable())
-    # Session start at the gate: chocks and GPU in place.
+    # Session start at the gate: chocks and GPU in place, parking brake
+    # released on the chocks.
     assert ground(view).get("chocks") and ground(view).get("gpu")
+    assert wait_until(lambda: not view.state["phase"]["parking_brake"])
     assert view.chocks_label.text() == "Chocks in place"
     assert view.chocks_button.text() == "Remove chocks"
 
@@ -244,6 +246,9 @@ def test_ground_services_turnaround(qapp, devhost, tmp_settings):
         "arrival_debounce_s") == 1)
     assert window.options_view.auto_checks["auto_deboard"].isChecked()
 
+    # The pilot sets the brake again (no departure rules yet: chocks stay).
+    devhost.command("brake 1")
+    assert wait_until(lambda: view.state["phase"]["parking_brake"])
     view.pax_spin.setValue(40)
     view.fuel_spin.set_kg(4000)
     view.factor_combo.setCurrentIndex(view.factor_combo.findData(0))
@@ -313,6 +318,84 @@ def test_jetway(qapp, devhost, tmp_settings):
     devhost.command("jwstatus 0")
     assert wait_until(
         lambda: view.jetway_label.text() == "No jetway at this stand")
+    window.close()
+
+
+@requires_devhost
+def test_pushback(qapp, devhost, tmp_settings):
+    window = make_window(devhost.port, detail_level="simple")
+    view = window.view
+    options = window.options_view
+    assert wait_until(lambda: options.plugin_options_editable())
+    assert options.auto_checks["pushback"].isChecked()
+    # Without Better Pushback only the text.
+    assert wait_until(lambda: view.state.get("pushback") is not None)
+    assert view.pushback_label.text() == "Better Pushback not available"
+    assert view.pushback_plan_button.isHidden()
+
+    def status():
+        return (view.state.get("pushback") or {}).get("status")
+
+    devhost.command("bp add")
+    assert wait_until(lambda: status() == "not_planned", timeout=8.0)
+    assert not view.pushback_plan_button.isHidden()
+    assert view.pushback_label.text() == "Not connected – not planned"
+    assert not view.pushback_cancel_button.isEnabled()
+
+    # Planned and cancelled again, then planned.
+    view.pushback_plan_button.click()
+    assert wait_until(lambda: status() == "waiting")
+    assert view.pushback_label.text().startswith("Waiting for: loading")
+    assert view.pushback_plan_button.text() == "Plan pushback again"
+    view.pushback_cancel_button.click()
+    assert wait_until(lambda: status() == "not_planned")
+    view.pushback_plan_button.click()
+    assert wait_until(lambda: status() == "waiting")
+
+    # Loaded, EXT PWR off, parking brake set: the truck is called.
+    set_factor(view, 0)
+    view.pax_spin.setValue(30)
+    view.start_button.click()
+    assert wait_until(lambda: view.state.get("state") == "LOADED")
+    devhost.command("extpwr 1")
+    assert wait_until(lambda: view.state["ground"].get("ext_pwr"))
+    devhost.command("extpwr 0")
+    assert wait_until(lambda: not view.state["ground"].get("gpu"))
+    devhost.command("brake 1")
+    assert wait_until(lambda: status() == "driving_up")
+    assert view.pushback_label.text() == "Truck driving up"
+    assert view.pushback_cancel_button.isEnabled()
+    assert not view.pushback_plan_button.isEnabled()
+
+    # Better Pushback's steps; the pilot moves the parking brake.
+    devhost.command("bp connect")
+    assert wait_until(lambda: status() == "connecting")
+    devhost.command("bp lift")
+    assert wait_until(lambda: status() == "connected")
+    assert view.pushback_dot.property("dot") == "set"
+    devhost.command("brake 0")
+    devhost.command("gs 1")
+    assert wait_until(lambda: status() == "pushing")
+    devhost.command("bp done")
+    devhost.command("gs 0")
+    assert wait_until(lambda: status() == "stopped")
+    assert view.pushback_label.text() == (
+        "Pushback finished – set the parking brake")
+    devhost.command("brake 1")
+    assert wait_until(lambda: status() == "disconnecting")
+    devhost.command("bp away")
+    assert wait_until(lambda: status() == "disconnected")
+    devhost.command("bp pin")
+    assert wait_until(lambda: status() == "released")
+    assert view.pushback_label.text() == "Released – pin shown on the right"
+    devhost.command("bp gone")
+    assert wait_until(lambda: "Released, pin shown on the right"
+                      in window.log_view.toPlainText())
+
+    # Option off.
+    options.auto_checks["pushback"].setChecked(False)
+    assert wait_until(lambda: status() == "off")
+    assert view.pushback_plan_button.isHidden()
     window.close()
 
 

@@ -14,6 +14,7 @@
 #include "net.h"
 #include "probe.h"
 #include "profile.h"
+#include "pushback.h"
 #include "turn.h"
 
 #include <math.h>
@@ -37,6 +38,8 @@
 #define DOOR_OPEN_RATIO 0.9
 /* ... and as closed below this one. */
 #define DOOR_CLOSED_RATIO 0.05
+/* Pushback truck: the aircraft counts as stopped below 0.5 kt. */
+#define PUSHBACK_STOPPED_MS 0.257
 
 typedef struct sl_app_client {
     int id;        /* 0 = slot unused */
@@ -60,6 +63,8 @@ struct sl_app {
     sl_phase phase;
     sl_doors doors;
     sl_jetway jetway;  /* kept across aircraft setups of one flight */
+    sl_pushback pushback;  /* same */
+    sl_state pushback_state;  /* turnaround state seen by the pushback */
     int ext_pwr;  /* EXT PWR switch: -1 unknown */
     double setup_in;        /* > 0: setup pending (sl_app_aircraft_loaded) */
     double chocks_sync_in;  /* s until chocks are read back from the sim */
@@ -586,6 +591,35 @@ static cJSON *ground_json(const sl_app *app)
     return o;
 }
 
+/* Better Pushback (docs/SPEC.md, 8.8.7). */
+static cJSON *pushback_json(const sl_app *app)
+{
+    const sl_pushback *pb = &app->pushback;
+    cJSON *o = cJSON_CreateObject();
+    cJSON *wait = cJSON_CreateArray();
+    int i;
+
+    cJSON_AddBoolToObject(o, "available", pb->available);
+    cJSON_AddBoolToObject(o, "enabled", app->cfg.ground.pushback);
+    cJSON_AddStringToObject(o, "status", sl_pb_status_name(pb->status));
+    cJSON_AddBoolToObject(o, "planned", pb->planned);
+    for (i = 0; i < SL_PB_WAIT_COUNT; i++) {
+        if (pb->status == SL_PB_WAITING && (pb->missing & (1u << i))) {
+            cJSON_AddItemToArray(wait,
+                                 cJSON_CreateString(sl_pb_wait_name(i)));
+        }
+    }
+    cJSON_AddItemToObject(o, "waiting_for", wait);
+    cJSON_AddBoolToObject(o, "own", pb->own);
+    if (pb->clear_side != 0 && pb->status == SL_PB_RELEASED) {
+        cJSON_AddStringToObject(o, "clear_side",
+                                pb->clear_side > 0 ? "right" : "left");
+    } else {
+        cJSON_AddNullToObject(o, "clear_side");
+    }
+    return o;
+}
+
 /* [{name, open (0..1 or null), wanted}] */
 static cJSON *doors_json(const sl_app *app)
 {
@@ -662,6 +696,7 @@ static cJSON *state_payload(const sl_app *app)
                           limits_json(&lim, sl_turn_target_exceeded(t)));
 
     cJSON_AddItemToObject(p, "ground", ground_json(app));
+    cJSON_AddItemToObject(p, "pushback", pushback_json(app));
     cJSON_AddItemToObject(p, "doors", doors_json(app));
     {
         double cg = app->adapter != NULL && app->adapter->cg_mac != NULL
@@ -860,6 +895,7 @@ static void setup_aircraft(sl_app *app)
     sl_ground_init(&app->ground, &app->cfg.ground,
                    (unsigned long long)time(NULL) + 1, on_event, app);
     sl_jetway_detect(&app->jetway);
+    sl_pushback_detect(&app->pushback);
     app->ground.has_jetway = app->jetway.provider != SL_JETWAY_NO_CONTROL;
     app->ext_pwr = -1;
     memset(&app->phase, 0, sizeof(app->phase));
@@ -1346,6 +1382,9 @@ static const char *turn_error_text(const char *code)
         {"aircraft_not_supported", "This aircraft cannot be loaded"},
         {"no_jetway",
          "No jetway control (X-Plane 12 or openSAM needed)"},
+        {"pushback_unavailable",
+         "Better Pushback is not available or its control is off"},
+        {"pushback_active", "Not while the pushback truck is called"},
     };
     size_t i;
 
@@ -1454,6 +1493,10 @@ static const char *set_ground(sl_app *app, sl_ground_kind kind, int on)
     if (kind == SL_GROUND_JETWAY && !app->ground.has_jetway) {
         return "no_jetway";
     }
+    if (kind == SL_GROUND_CHOCKS && on
+        && sl_pushback_running(&app->pushback)) {
+        return "pushback_active";
+    }
     sl_ground_set(&app->ground, kind, on);
     write_ground(app);
     return NULL;
@@ -1536,6 +1579,21 @@ static void handle_command(sl_app *app, int client_id, const cJSON *req_id,
         }
     } else if (strcmp(type, "ready_for_departure") == 0) {
         err = ready_for_departure(app);
+    } else if (strcmp(type, "pushback") == 0) {
+        const cJSON *action = cJSON_GetObjectItemCaseSensitive(payload,
+                                                               "action");
+        if (!cJSON_IsString(action)
+            || (strcmp(action->valuestring, "plan") != 0
+                && strcmp(action->valuestring, "cancel") != 0)) {
+            send_error(app, client_id, req_id, "bad_value",
+                       "'action' must be \"plan\" or \"cancel\"");
+            return;
+        }
+        err = strcmp(action->valuestring, "plan") == 0
+                  ? sl_pushback_plan(&app->pushback, app->cfg.ground.pushback,
+                                     app->phase.on_ground)
+                  : sl_pushback_cancel(&app->pushback,
+                                       app->cfg.ground.pushback);
     } else if (strcmp(type, "set_time_factor") == 0) {
         const cJSON *f = cJSON_GetObjectItemCaseSensitive(payload, "factor");
         int v = cJSON_IsNumber(f) ? f->valueint : -1;
@@ -1561,7 +1619,8 @@ static void handle_command(sl_app *app, int client_id, const cJSON *req_id,
 
 static const char *const k_command_types[] = {
     "set_loadsheet", "start", "pause", "resume", "abort", "deboard",
-    "instant", "set_time_factor", "ground", "ready_for_departure", NULL
+    "instant", "set_time_factor", "ground", "ready_for_departure",
+    "pushback", NULL
 };
 
 static int in_list(const char *const *list, const char *type)
@@ -1672,6 +1731,7 @@ sl_app *sl_app_create(const sl_config *cfg, const sl_sim_io *sim,
     app->cfg = *cfg;
     app->sim = *sim;
     sl_jetway_init(&app->jetway, &app->sim);
+    sl_pushback_init(&app->pushback, &app->sim, on_event, app);
     if (cfg_path != NULL) {
         const char *slash = strrchr(cfg_path, '/');
         snprintf(app->cfg_path, sizeof(app->cfg_path), "%s", cfg_path);
@@ -1998,6 +2058,58 @@ static void update_doors(sl_app *app, double dt, int paused)
     write_doors(app, changed);
 }
 
+/* Conditions for calling the pushback truck (docs/SPEC.md, 8.8.4). */
+static unsigned pushback_missing(const sl_app *app)
+{
+    const sl_ground *g = &app->ground;
+    const sl_ground_item *chocks = &g->items[SL_GROUND_CHOCKS];
+    const sl_ground_item *gpu = &g->items[SL_GROUND_GPU];
+    const sl_ground_item *jw = &g->items[SL_GROUND_JETWAY];
+    sl_jetway_status jws = sl_jetway_status_get(&app->jetway);
+    unsigned missing = 0;
+
+    if (app->turn.state != SL_STATE_LOADED) {
+        missing |= SL_PB_WAIT_LOADING;
+    }
+    if (chocks->on || chocks->pending >= 0) {
+        missing |= SL_PB_WAIT_CHOCKS;
+    }
+    if (gpu->on || gpu->pending >= 0) {
+        missing |= SL_PB_WAIT_GPU;
+    }
+    /* Driving up and connecting are one step in Better Pushback, so the
+     * truck waits until the jetway has started to retract; no jetway at
+     * the stand or no jetway control: nothing to wait for. */
+    if (g->has_jetway && jws != SL_JW_NONE && jws != SL_JW_UNKNOWN
+        && (jw->on || jw->pending == 1 || jws == SL_JW_DOCKED)) {
+        missing |= SL_PB_WAIT_JETWAY;
+    }
+    if (!app->phase.on_ground
+        || app->phase.groundspeed_ms >= PUSHBACK_STOPPED_MS) {
+        missing |= SL_PB_WAIT_STOPPED;
+    }
+    if (!app->phase.parking_brake) {
+        missing |= SL_PB_WAIT_BRAKE;
+    }
+    return missing;
+}
+
+static void update_pushback(sl_app *app, double dt)
+{
+    sl_pb_inputs in;
+
+    memset(&in, 0, sizeof(in));
+    in.enabled = app->cfg.ground.pushback;
+    in.missing = pushback_missing(app);
+    in.parking_brake = app->phase.parking_brake;
+    in.on_ground = app->phase.on_ground;
+    in.engines_running = app->phase.engines_running;
+    in.arrived = app->turn.state == SL_STATE_ARRIVED
+                 && app->pushback_state != SL_STATE_ARRIVED;
+    app->pushback_state = app->turn.state;
+    sl_pushback_update(&app->pushback, dt, &in);
+}
+
 static void update_sim(sl_app *app, double dt)
 {
     double fuel[SL_MAX_TANKS] = {0};
@@ -2014,8 +2126,11 @@ static void update_sim(sl_app *app, double dt)
     sl_turn_sync_fuel(&app->turn, fuel);
     check_external(app);
     read_doors(app);
+    app->turn.hold_arrival = sl_pushback_holds_arrival(&app->pushback);
+    app->ground.no_chocks = sl_pushback_running(&app->pushback);
     sl_turn_tick(&app->turn, dt, &app->phase, paused);
     update_ground(app, dt, paused);
+    update_pushback(app, paused ? 0.0 : dt);
     update_doors(app, dt, paused);
     if (app->turn.engine.load_changed) {
         write_load(app);
@@ -2115,6 +2230,8 @@ static const struct {
     {"smartLoad/gpu_toggle", "Connect / disconnect GPU"},
     {"smartLoad/jetway_toggle", "Dock / undock jetway"},
     {"smartLoad/ready_for_departure", "Ready for departure"},
+    {"smartLoad/pushback_plan", "Plan pushback (Better Pushback)"},
+    {"smartLoad/pushback_cancel", "Cancel pushback"},
 };
 
 const char *sl_command_name(sl_command cmd)
@@ -2165,6 +2282,14 @@ void sl_app_run_command(sl_app *app, sl_command cmd)
             break;
         case SL_CMD_READY:
             err = ready_for_departure(app);
+            break;
+        case SL_CMD_PUSHBACK_PLAN:
+            err = sl_pushback_plan(&app->pushback, app->cfg.ground.pushback,
+                                   app->phase.on_ground);
+            break;
+        case SL_CMD_PUSHBACK_CANCEL:
+            err = sl_pushback_cancel(&app->pushback,
+                                     app->cfg.ground.pushback);
             break;
         default:
             break;

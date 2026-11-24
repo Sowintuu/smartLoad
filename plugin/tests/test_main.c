@@ -26,6 +26,7 @@ int main(void)
         {"engine", test_engine},
         {"ground", test_ground},
         {"jetway", test_jetway},
+        {"pushback", test_pushback},
         {"profile", test_profile},
         {"protocol", test_protocol},
         {"turn", test_turn},

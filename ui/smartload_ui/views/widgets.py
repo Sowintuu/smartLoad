@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QLabel
 from smartload_ui import display
 
 DOT_TIPS = {"set": "In place / open", "moving": "Being placed or moved",
-            "unset": "Not in place / closed"}
+            "unset": "Not in place / closed", "failed": "Failed"}
 
 
 def make_dot():
