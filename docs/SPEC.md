@@ -1480,7 +1480,7 @@ Triggers: push to `main`, pull requests, manual.
 
 Job `windows` (windows-2022, MSVC): builds `win_x64/smartLoad.xpl`
 (links `XPLM_64.lib`, Winsock); the unit tests and the dev host use POSIX
-and are not built on Windows yet. Job `macos` (macos-14): universal
+and are not built on Windows yet. Job `macos` (macos-15; macos-14 was retired by GitHub in 2026-11): universal
 `mac_x64/smartLoad.xpl` (x86_64 + arm64) and the C tests. Both upload the
 plugin folder as artifact. The Windows/macOS code was written without a
 local compiler (2026-10-25): the first CI run is its first build.
