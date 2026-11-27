@@ -3,7 +3,7 @@
 All notable changes. Versions follow semantic versioning; versions below
 1.0 are pre-releases for testing.
 
-## [Unreleased] – branch `feature/better-pushback`
+## [Unreleased] – Better Pushback (M8)
 
 ### Plugin
 - Better Pushback control (only through its commands and datarefs):
@@ -23,7 +23,7 @@ All notable changes. Versions follow semantic versioning; versions below
 - **Pushback** group on the Load tab (status dot, text, **Plan pushback**,
   **Cancel pushback**); option "Departure: control Better Pushback".
 
-## [Unreleased] – branch `feature/jetways`
+## [Unreleased] – Jetways (M7)
 
 ### Plugin
 - Jetway control: X-Plane 12 jetways (`sim/ground_ops/jetway`) and

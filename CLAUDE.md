@@ -41,16 +41,14 @@ protocol, milestones and open points).
   UI apps, wheel), procedure in `docs/RELEASING.md`. Versions stay < 1.0
   until the user has tested everything. Next: tag v0.1.0 when the user
   says so, then O-17.
-- M8 Better Pushback (SPEC 8.8, 2026-11-24) on branch
-  `feature/better-pushback` (contains `feature/jetways`): module
+- M8 Better Pushback (SPEC 8.8, 2026-11-24, merged to `main` 2026-11-27): module
   `pushback`, only BP's commands/datarefs; smartLoad never moves the
   parking brake for the pushback (released only on the chocks at flight
   start / after loading). Unit/e2e tests; sim check open (TESTPLAN part 9).
-- M7 jetways (SPEC 8.7, 2026-11-22) on branch `feature/jetways`: X-Plane 12
+- M7 jetways (SPEC 8.7, 2026-11-22, merged to `main` 2026-11-27): X-Plane 12
   jetways (`sim/ground_ops/jetway`, toggle, no status) and openSAM
   (commands + `opensam/jetway/status`); original Stairport SAM has no
-  interface. Unit/e2e tests done, sim check open (O-18, TESTPLAN part 8);
-  merge to `main` when the user says so.
+  interface. Unit/e2e tests done, sim check open (O-18, TESTPLAN part 8).
 
 ## Working with the simulator
 

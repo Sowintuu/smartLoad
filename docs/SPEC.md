@@ -1831,8 +1831,8 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | M5b | Expert extras: bulk/ULD rates, per-door rates, fuel density/litres, single operations, seed, adapter override, raw phase inputs (no-shows dropped). | done (unit/e2e tests) |
 | T1 | **Test session with X-Plane** (Linux), fix datarefs and tuning. | done 2026-10-25 (TESTPLAN results) |
 | M6 | Windows and macOS builds, CI, packaging, README/user guide, first public release (GPL). | CI green on Linux, Windows, macOS; release workflow and packaging done 2026-10-27 (0.1.0 not tagged yet); Windows/macOS builds not yet tested in X-Plane |
-| M7 | Jetway control (8.7): X-Plane 12 jetways and openSAM, automatic rules, UI row and options. | written 2026-11-22 on `feature/jetways` (unit/e2e tests), sim check open (O-18) |
-| M8 | Better Pushback control (8.8, O-15): status, plan/cancel, automatic truck call and disconnect, UI group, option; parking brake released at flight start (8.5). | written 2026-11-24 on `feature/better-pushback` (unit/e2e tests), sim check open (O-19) |
+| M7 | Jetway control (8.7): X-Plane 12 jetways and openSAM, automatic rules, UI row and options. | written 2026-11-22, merged to `main` 2026-11-27 (unit/e2e tests), sim check open (O-18) |
+| M8 | Better Pushback control (8.8, O-15): status, plan/cancel, automatic truck call and disconnect, UI group, option; parking brake released at flight start (8.5). | written 2026-11-24, merged to `main` 2026-11-27 (unit/e2e tests), sim check open (O-19) |
 
 ---
 
