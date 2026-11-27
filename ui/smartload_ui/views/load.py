@@ -207,6 +207,14 @@ class LoadView(QWidget):
             "chocks"))
         self.gpu_button = QPushButton("Disconnect GPU")
         self.gpu_button.clicked.connect(lambda: self._toggle_ground("gpu"))
+        self.jetway_label = QLabel()
+        self.jetway_dot = make_dot()
+        self.jetway_button = QPushButton("Dock jetway")
+        self.jetway_button.setToolTip(
+            "X-Plane 12 jetways or openSAM. Docks after engine shutdown and "
+            "retracts once boarding is complete and the doors are closed")
+        self.jetway_button.clicked.connect(
+            lambda: self._toggle_ground("jetway"))
         self.ready_button = QPushButton("Ready for departure")
         self.ready_button.setToolTip(
             "Ground crew removes the GPU when EXT PWR is switched off and "
@@ -221,10 +229,37 @@ class LoadView(QWidget):
         grid.addWidget(self.gpu_dot, 1, 0)
         grid.addWidget(self.gpu_label, 1, 1)
         grid.addWidget(self.gpu_button, 1, 2)
-        grid.addWidget(self.ready_button, 2, 0, 1, 3)
+        grid.addWidget(self.jetway_dot, 2, 0)
+        grid.addWidget(self.jetway_label, 2, 1)
+        grid.addWidget(self.jetway_button, 2, 2)
+        grid.addWidget(self.ready_button, 3, 0, 1, 3)
         grid.setColumnStretch(1, 1)
         self.standard_widgets.append(self.ready_button)
         layout.addWidget(ground_box)
+
+        pushback_box = QGroupBox("Pushback")
+        grid = QGridLayout(pushback_box)
+        self.pushback_dot = make_dot()
+        self.pushback_label = QLabel(display.pushback_text({}))
+        self.pushback_label.setWordWrap(True)
+        self.pushback_plan_button = QPushButton("Plan pushback")
+        self.pushback_plan_button.setToolTip(
+            "Opens the Better Pushback planner in X-Plane. The truck comes "
+            "once loading is complete, chocks and GPU are removed and the "
+            "jetway retracts; release the parking brake to push")
+        self.pushback_plan_button.clicked.connect(
+            lambda: self._command("pushback", {"action": "plan"},
+                                  "Plan pushback"))
+        self.pushback_cancel_button = QPushButton("Cancel pushback")
+        self.pushback_cancel_button.clicked.connect(
+            lambda: self._command("pushback", {"action": "cancel"},
+                                  "Cancel pushback"))
+        grid.addWidget(self.pushback_dot, 0, 0)
+        grid.addWidget(self.pushback_label, 0, 1, 1, 2)
+        grid.addWidget(self.pushback_plan_button, 1, 1)
+        grid.addWidget(self.pushback_cancel_button, 1, 2)
+        grid.setColumnStretch(1, 1)
+        layout.addWidget(pushback_box)
 
         progress_box = QGroupBox("Progress")
         grid = QGridLayout(progress_box)
@@ -316,6 +351,7 @@ class LoadView(QWidget):
         self._update_buttons(connected, plugin_state, state)
         self._update_progress(state)
         self._update_ground(connected, plugin_state, state)
+        self._update_pushback(connected, state)
         self._update_summary(state)
 
     # ---- SimBrief ---------------------------------------------------------
@@ -481,6 +517,7 @@ class LoadView(QWidget):
             button.setText(place[1] if on else place[0])
             button.setEnabled(connected and (
                 on or plugin_state not in ("DEPARTED", None)))
+        self._update_jetway(connected, plugin_state, state, ground)
         armed = bool(ground.get("departure_armed"))
         self.ready_button.setEnabled(
             connected and not armed
@@ -488,6 +525,48 @@ class LoadView(QWidget):
                                  "ARRIVED"))
         self.ready_button.setText("Departure rules active" if armed
                                   else "Ready for departure")
+
+    def _update_jetway(self, connected, plugin_state, state, ground):
+        caps = self.aircraft.get("capabilities") or {}
+        # Older plugins send no jetway fields: no row.
+        shown = bool(caps.get("jetway"))
+        for widget in (self.jetway_dot, self.jetway_label,
+                       self.jetway_button):
+            widget.setVisible(shown)
+        if not shown:
+            return
+        on = bool(ground.get("jetway"))
+        set_dot(self.jetway_dot,
+                display.jetway_dot(ground) if state else "unset")
+        self.jetway_label.setText(display.jetway_text(ground) if state
+                                  else "-")
+        provider = caps.get("jetway_provider")
+        self.jetway_label.setToolTip(
+            "openSAM" if provider == "opensam"
+            else "X-Plane 12 jetways (status not reported, assumed)")
+        self.jetway_button.setText("Undock jetway" if on else "Dock jetway")
+        self.jetway_button.setEnabled(connected and (
+            on or plugin_state not in ("DEPARTED", None)))
+
+    def _update_pushback(self, connected, state):
+        pushback = state.get("pushback") or {}
+        status = display.pushback_status(pushback)
+        usable = connected and status not in ("unavailable", "off")
+        for widget in (self.pushback_dot, self.pushback_plan_button,
+                       self.pushback_cancel_button):
+            widget.setVisible(usable)
+        self.pushback_label.setText(display.pushback_text(pushback))
+        if not usable:
+            return
+        set_dot(self.pushback_dot, display.pushback_dot(pushback))
+        self.pushback_plan_button.setEnabled(
+            status in ("not_planned", "waiting", "released", "failed"))
+        self.pushback_plan_button.setText(
+            "Plan pushback again" if pushback.get("planned")
+            else "Plan pushback")
+        self.pushback_cancel_button.setEnabled(
+            bool(pushback.get("planned")) or status not in (
+                "not_planned", "released", "failed"))
 
     def _toggle_ground(self, kind):
         on = bool((self.state.get("ground") or {}).get(kind))
@@ -551,7 +630,9 @@ class LoadView(QWidget):
         if state.get("loadsheet_pending"):
             text += " · loadsheet saved for the next flight"
         deboard_in = (state.get("ground") or {}).get("deboard_in_s")
-        if deboard_in is not None:
+        if (state.get("ground") or {}).get("deboard_wait_jetway"):
+            text += " · deboarding once the jetway is docked"
+        elif deboard_in is not None:
             text += (" · deboarding in "
                      f"{display.format_duration(deboard_in) or '0 s'}")
         self.state_label.setText(f"<b>{text}</b>")

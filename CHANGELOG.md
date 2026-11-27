@@ -3,6 +3,41 @@
 All notable changes. Versions follow semantic versioning; versions below
 1.0 are pre-releases for testing.
 
+## [Unreleased] – branch `feature/better-pushback`
+
+### Plugin
+- Better Pushback control (only through its commands and datarefs):
+  **Plan pushback** opens its planner; the truck is called once loading is
+  complete, chocks and GPU are removed, the jetway retracts, the aircraft is
+  stopped and the parking brake is set; "OK to disconnect" is given after
+  the pilot set the parking brake. Status from not planned to released
+  (pin). The parking brake stays with the pilot. No chocks while the truck
+  is there; no arrival after a pushback until the engines have run.
+  Request `pushback`, state `pushback`, events `PUSHBACK_*`, commands
+  `smartLoad/pushback_plan` and `smartLoad/pushback_cancel`, option
+  `auto.pushback`.
+- Flight start at a gate: the parking brake is released once the chocks are
+  in place.
+
+### Control window
+- **Pushback** group on the Load tab (status dot, text, **Plan pushback**,
+  **Cancel pushback**); option "Departure: control Better Pushback".
+
+## [Unreleased] – branch `feature/jetways`
+
+### Plugin
+- Jetway control: X-Plane 12 jetways (`sim/ground_ops/jetway`) and
+  openSAM (commands and status dataref). Docked at a gate at flight start
+  and after arrival, retracted once boarding is complete and the doors are
+  closed, at beacon on and on departure. Automatic deboarding waits for
+  the jetway; passengers wait while it moves. Command
+  `smartLoad/jetway_toggle`, dataref `smartLoad/jetway`, options
+  `arrival_jetway` and `departure_jetway`.
+
+### Control window
+- Jetway row with status dot and **Dock jetway / Undock jetway** on the
+  Load tab; two new ground service options.
+
 ## [0.1.0] – unreleased
 
 First test release.

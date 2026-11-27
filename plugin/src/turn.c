@@ -473,7 +473,7 @@ static void update_phase(sl_turn *t, double dt, const sl_phase *phase)
         break;
     case SL_STATE_DEPARTED:
         if (stopped && phase->parking_brake && !phase->engines_running
-            && !phase->beacon) {
+            && !phase->beacon && !t->hold_arrival) {
             t->arrival_timer += dt;
             if (t->arrival_timer >= t->opt.arrival_debounce_s) {
                 t->arrival_timer = 0.0;
@@ -518,6 +518,7 @@ void sl_turn_set_doors(sl_turn *t, const sl_engine_inputs *in)
     t->doors.pax_door_factor = in->pax_door_factor;
     t->doors.pax_doors_closed = in->pax_doors_closed;
     t->doors.cargo_doors_closed = in->cargo_doors_closed;
+    t->doors.pax_wait_jetway = in->pax_wait_jetway;
 }
 
 const char *sl_turn_op_warning(const sl_turn *t, sl_op_kind kind)

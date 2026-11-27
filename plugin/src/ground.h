@@ -22,13 +22,18 @@ typedef struct sl_ground_options {
     int departure_gpu;     /* GPU off when EXT PWR is switched off */
     int departure_chocks;  /* chocks off when the parking brake is set */
     int remove_on_beacon;  /* chocks and GPU off when the beacon goes on */
-    int session_start;     /* chocks and GPU on when starting at a gate */
+    int session_start;     /* chocks and GPU on when starting at a gate,
+                              parking brake released */
     int loaded_chocks;     /* loading complete: chocks on, brake released */
+    int arrival_jetway;    /* jetway docks after engine shutdown */
+    int departure_jetway;  /* jetway retracts once boarded, doors closed */
+    int pushback;          /* control Better Pushback (8.8) */
 } sl_ground_options;
 
 typedef enum sl_ground_kind {
     SL_GROUND_CHOCKS = 0,
     SL_GROUND_GPU,
+    SL_GROUND_JETWAY,
     SL_GROUND_COUNT
 } sl_ground_kind;
 
@@ -49,6 +54,13 @@ typedef struct sl_ground {
     int last_ext_pwr;       /* -1 unknown */
     int chocks_wait_brake;  /* chocks removal waits for the parking brake */
     int release_brake;      /* release the parking brake once chocked */
+    sl_state release_state; /* ... while the turnaround stays in it */
+    int no_chocks;          /* chocks cannot be placed (pushback truck
+                               called; set by caller) */
+    int has_jetway;         /* jetways can be controlled (set by caller) */
+    int jetway_rule_done;   /* departure rule ran or manual jetway change,
+                               until the next state change */
+    int deboard_wait_jetway; /* auto-deboarding waits for the jetway */
     int changed;            /* items changed; caller writes, then clears */
     sl_rng rng;
     sl_event_cb on_event;
@@ -60,11 +72,14 @@ typedef struct sl_ground_inputs {
     sl_phase phase;
     int ext_pwr;         /* aircraft EXT PWR switch: -1 unknown, 0, 1 */
     int has_payload;     /* something to deboard */
+    int jetway_moving;   /* the jetway is moving (docking / retracting) */
+    int pax_doors_closed; /* boarding done and all pax doors closed */
 } sl_ground_inputs;
 
 /* Result bits of sl_ground_step(). */
 #define SL_GROUND_DEBOARD_NOW 1
-/* Chocks are in place after loading: release the parking brake. */
+/* Chocks are in place at flight start or after loading: release the
+ * parking brake. */
 #define SL_GROUND_RELEASE_BRAKE 2
 
 void sl_ground_default_options(sl_ground_options *opt);
@@ -75,12 +90,19 @@ void sl_ground_init(sl_ground *g, const sl_ground_options *opt,
 
 /*
  * New aircraft or session: everything removed; parked at a gate (IDLE) with
- * session_start: chocks and GPU placed at once.
+ * session_start: chocks, GPU and (has_jetway) the jetway placed at once,
+ * and the parking brake is released on the chocks (next step).
  */
 void sl_ground_reset(sl_ground *g, sl_state state, const sl_phase *phase);
 
 /* Manual change, applied at once; cancels a pending automatic action. */
 void sl_ground_set(sl_ground *g, sl_ground_kind kind, int on);
+
+/*
+ * Takes over a state without an event (the sim already shows it, e.g. a
+ * jetway that could not dock); cancels a pending action.
+ */
+void sl_ground_force(sl_ground *g, sl_ground_kind kind, int on);
 
 /* Enables the departure rules before loading is complete. */
 void sl_ground_ready(sl_ground *g);

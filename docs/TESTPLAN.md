@@ -148,6 +148,50 @@ most useful input for M4.
 | 7.8 | Quit X-Plane, open the window | Options show the last values greyed out with the note; Other tab usable |
 | 7.9 | Dots | chocks/GPU/doors green when set, orange while moving, grey otherwise |
 
+## 8. Jetways (M7, 2026-11-22, branch `feature/jetways`)
+
+Without openSAM first, then with openSAM. Log lines `jetway: native` /
+`jetway: opensam` show the provider.
+
+| # | Check | Expected |
+|---|---|---|
+| 8.1 | Start at a gate with a jetway (e.g. EDDH), engines off | jetway docks at once (X-Plane: toggle sent once); label "Jetway docking..." then "Jetway docked" after ~45 s. Note the real duration |
+| 8.2 | X-Plane at flight start | jetways retracted before smartLoad docks them? (else the toggle retracts them: note) |
+| 8.3 | Load (boarding) while the jetway moves | pax "waiting for jetway", L1 stays closed until docked |
+| 8.4 | Loading complete, doors closed | jetway retracts 1–2 min after the pax doors are closed |
+| 8.5 | **Undock jetway** / **Dock jetway** buttons and `smartLoad/jetway_toggle` | jetway moves, label and dot follow |
+| 8.6 | Does `sim/ground_ops/jetway` need an open door / work at a stand without a jetway? | note |
+| 8.7 | Beacon on with jetway docked | retracted after 5–15 s |
+| 8.8 | Arrival at a gate | jetway docks 30–90 s after the arrival rule; deboarding waits ("deboarding once the jetway is docked"), starts when docked |
+| 8.9 | openSAM installed: same flight | provider opensam, `opensam/jetway/status` values during docking (DataRefTool), label follows openSAM |
+| 8.10 | openSAM: dock/undock from openSAM's own menu | smartLoad takes it over (label, button) |
+| 8.11 | openSAM: remote stand without a jetway | after 20 s "No jetway at this stand" in the log, deboarding starts |
+| 8.12 | Wide-body with two jetways (A330/A346, L1 + L2) | both docked? which doors? |
+
+## 9. Better Pushback (M8, 2026-11-24, branch `feature/better-pushback`)
+
+Better Pushback installed. Log line `pushback: Better Pushback found`.
+DataRefTool on `bp/started`, `bp/connected`, `bp/op_complete`,
+`bp/anim/lift`, `bp/anim/clear_signal`.
+
+| # | Check | Expected |
+|---|---|---|
+| 9.1 | Flight start at a gate (generic and ToLiss) | chocks in place, parking brake released (event "Chocks in place, parking brake released"; ToLiss lever OFF) |
+| 9.2 | Without Better Pushback (disabled in the Plugin Admin) | Pushback group: "Better Pushback not available"; enabled again → found within 5 s |
+| 9.3 | **Plan pushback** during boarding | BP planner opens; draw a route, close it. Status "Waiting for: loading, chocks, GPU, jetway, parking brake" |
+| 9.4 | Loading complete, EXT PWR off, brake set, jetway retracting | truck called only after all of them; status "Truck driving up". Note how long after the jetway starts retracting |
+| 9.5 | Truck at the nose | connects at once (brake set); "Connecting" then "Connected – release the parking brake…": check `bp/anim/lift` 0 → 1 |
+| 9.6 | **Place chocks** while the truck is there | refused ("Not while the pushback truck is called") |
+| 9.7 | Release the parking brake | BP pushes; "Pushback in progress"; smartLoad did not touch the brake |
+| 9.8 | End of the route | "Pushback finished – set the parking brake"; smartLoad does not set it. Set it → "Disconnecting", BP's Disconnect/Reconnect buttons close by themselves |
+| 9.9 | Pin | "Released – pin shown on the left/right" (side matches the driver); truck drives away, status stays "Released" |
+| 9.10 | No route drawn before (Plan pushback, planner closed without a route) | BP opens its planner when the truck is called and starts after it |
+| 9.11 | **Cancel pushback** while driving up / while pushing | truck disappears / BP stops and disconnects as usual |
+| 9.12 | Pushback started from BP's own menu | status shown "(started in Better Pushback)"; smartLoad sends no disconnect |
+| 9.13 | After the pushback: engines off, beacon off, brake set for > 10 s | no arrival (no chocks, no jetway); after engine start and shutdown the arrival rule works again |
+| 9.14 | BP refuses (e.g. engines running before the call) | "Better Pushback did not start or stopped" after 10 s; **Plan pushback** again possible |
+| 9.15 | Option "Departure: control Better Pushback" off | status "Better Pushback control off (Options)", BP works on its own |
+
 ## Results
 
 ### Session 1 – 2026-10-25, X-Plane 12.4.3, Laminar A330-300 at EDDH gate 06

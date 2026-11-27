@@ -259,6 +259,19 @@ static int mock_dataref_info(void *ctx, sl_dataref ref, int *writable)
     return r->size > 1 ? SL_TYPE_FLOAT_ARRAY : SL_TYPE_FLOAT;
 }
 
+static int mock_plugin_enabled(void *ctx, const char *signature)
+{
+    const sl_sim_mock *mock = ctx;
+    int i;
+
+    for (i = 0; i < mock->n_plugins; i++) {
+        if (strcmp(mock->plugins[i], signature) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static sl_simcmd mock_find_command(void *ctx, const char *name)
 {
     return name != NULL ? lookup_cmd(ctx, name) : NULL;
@@ -310,6 +323,18 @@ static void mock_command_once(void *ctx, sl_simcmd cmd)
         sl_sim_mock_set(mock, volts, 0,
                         sl_sim_mock_get(mock, volts, 0) > 0.0f ? 0.0f
                                                                : 115.0f);
+    } else if (strcmp(c->name, "openSAM/dock_jwy") == 0) {
+        sl_sim_mock_set(mock, "opensam/jetway/status", 0, 2.0f);
+    } else if (strcmp(c->name, "openSAM/undock_jwy") == 0) {
+        sl_sim_mock_set(mock, "opensam/jetway/status", 0, 1.0f);
+    } else if (strcmp(c->name, "BetterPushback/start") == 0) {
+        sl_sim_mock_set(mock, "bp/started", 0, 1.0f);
+    } else if (strcmp(c->name, "BetterPushback/stop") == 0) {
+        sl_sim_mock_set(mock, "bp/op_complete", 0, 1.0f);
+        if (sl_sim_mock_get(mock, "bp/connected", 0) == 0.0f) {
+            sl_sim_mock_set(mock, "bp/started", 0, 0.0f);
+            sl_sim_mock_set(mock, "bp/op_complete", 0, 0.0f);
+        }
     } else if (strcmp(c->name, "AirbusFBW/SetWeightAndCG") == 0) {
         toliss_set_weight(mock);
     }
@@ -329,6 +354,56 @@ static void define_value(sl_sim_mock *mock, const char *name, float value)
 {
     sl_sim_mock_define(mock, name, 1);
     sl_sim_mock_set(mock, name, 0, value);
+}
+
+void sl_sim_mock_add_opensam(sl_sim_mock *mock)
+{
+    sl_sim_mock_define_command(mock, "openSAM/dock_jwy");
+    sl_sim_mock_define_command(mock, "openSAM/undock_jwy");
+    define_value(mock, "opensam/jetway/status", 1.0f);
+}
+
+void sl_sim_mock_set_plugin(sl_sim_mock *mock, const char *signature,
+                            int enabled)
+{
+    int i;
+
+    for (i = 0; i < mock->n_plugins; i++) {
+        if (strcmp(mock->plugins[i], signature) == 0) {
+            if (!enabled) {
+                mock->n_plugins--;
+                memmove(mock->plugins[i], mock->plugins[i + 1],
+                        (size_t)(mock->n_plugins - i)
+                            * sizeof(mock->plugins[0]));
+            }
+            return;
+        }
+    }
+    if (enabled && mock->n_plugins < SL_MOCK_MAX_PLUGINS) {
+        snprintf(mock->plugins[mock->n_plugins++], sizeof(mock->plugins[0]),
+                 "%s", signature);
+    }
+}
+
+void sl_sim_mock_add_better_pushback(sl_sim_mock *mock)
+{
+    static const char *const cmds[] = {
+        "BetterPushback/start", "BetterPushback/stop",
+        "BetterPushback/start_planner", "BetterPushback/disconnect"};
+    static const char *const refs[] = {
+        "bp/started", "bp/connected", "bp/op_complete", "bp/anim/lift",
+        "bp/anim/clear_signal"};
+    size_t i;
+
+    sl_sim_mock_set_plugin(mock, "skiselkov.BetterPushback", 1);
+    for (i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
+        if (sl_sim_mock_command_count(mock, cmds[i]) < 0) {
+            sl_sim_mock_define_command(mock, cmds[i]);
+        }
+    }
+    for (i = 0; i < sizeof(refs) / sizeof(refs[0]); i++) {
+        define_value(mock, refs[i], 0.0f);
+    }
 }
 
 static void define_array(sl_sim_mock *mock, const char *name, int size,
@@ -396,6 +471,7 @@ sl_sim_io sl_sim_mock_init(sl_sim_mock *mock)
     sl_sim_mock_define_command(mock, "sim/flight_controls/install_chocks");
     sl_sim_mock_define_command(mock, "sim/flight_controls/remove_chocks");
     sl_sim_mock_define_command(mock, "sim/ground_ops/toggle_gpu_request");
+    sl_sim_mock_define_command(mock, "sim/ground_ops/jetway");
 
     io.ctx = mock;
     io.sim_time = mock_sim_time;
@@ -414,5 +490,6 @@ sl_sim_io sl_sim_mock_init(sl_sim_mock *mock)
     io.dataref_info = mock_dataref_info;
     io.find_command = mock_find_command;
     io.command_once = mock_command_once;
+    io.plugin_enabled = mock_plugin_enabled;
     return io;
 }

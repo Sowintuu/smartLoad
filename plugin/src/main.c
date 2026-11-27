@@ -47,6 +47,7 @@ typedef enum dataref_id {
     DR_PROGRESS,
     DR_CHOCKS,
     DR_GPU,
+    DR_JETWAY,
     DR_COUNT
 } dataref_id;
 
@@ -62,6 +63,7 @@ static const struct {
     {"smartLoad/progress", 1},
     {"smartLoad/chocks", 0},
     {"smartLoad/gpu", 0},
+    {"smartLoad/jetway", 0},
 };
 
 static XPLMDataRef g_datarefs[DR_COUNT];
@@ -141,6 +143,8 @@ static int read_int(void *refcon)
         return st.chocks;
     case DR_GPU:
         return st.gpu;
+    case DR_JETWAY:
+        return st.jetway;
     default:
         return 0;
     }

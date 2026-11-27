@@ -318,8 +318,164 @@ static void test_loaded_chocks_brake(void)
     CHECK(!(run(&g, &in, 60.0) & SL_GROUND_RELEASE_BRAKE));
 }
 
+static void make_jetway_ground(sl_ground *g, events *ev, sl_state state)
+{
+    sl_ground_options opt;
+
+    memset(ev, 0, sizeof(*ev));
+    sl_ground_default_options(&opt);
+    sl_ground_init(g, &opt, 3, on_event, ev);
+    g->has_jetway = 1;
+    sl_ground_reset(g, state, &k_parked);
+}
+
+static void test_jetway_rules(void)
+{
+    sl_ground g;
+    events ev;
+    sl_phase flying = {0, 100.0, 1, 0, 1, 0, 0};
+    sl_ground_inputs in;
+    double t;
+    int result;
+
+    /* Session start at a gate: docked with chocks and GPU. */
+    make_jetway_ground(&g, &ev, SL_STATE_IDLE);
+    CHECK(g.items[SL_GROUND_JETWAY].on);
+    /* Without jetway control: not. */
+    make_ground(&g, &ev, SL_STATE_IDLE);
+    CHECK(!g.items[SL_GROUND_JETWAY].on);
+    in = inputs(SL_STATE_DEPARTED, flying, 0);
+    sl_ground_step(&g, 0.1, &in);
+    in = inputs(SL_STATE_ARRIVED, k_parked, 0);
+    CHECK(run(&g, &in, 200.0) & SL_GROUND_DEBOARD_NOW);
+    CHECK(!g.items[SL_GROUND_JETWAY].on);
+
+    /* Departure: removed at once with the rest. */
+    make_jetway_ground(&g, &ev, SL_STATE_IDLE);
+    in = inputs(SL_STATE_DEPARTED, flying, 0);
+    sl_ground_step(&g, 0.1, &in);
+    CHECK(!g.items[SL_GROUND_JETWAY].on);
+    CHECK(count(&ev, "JETWAY_UNDOCK") == 1);
+
+    /* Arrival: docks after 30-90 s; deboarding (due at 60 s) waits until
+     * the jetway is docked. */
+    in = inputs(SL_STATE_ARRIVED, k_parked, 0);
+    result = 0;
+    for (t = 0.0; t < 100.0 && !g.items[SL_GROUND_JETWAY].on; t += 0.1) {
+        result |= sl_ground_step(&g, 0.1, &in);
+    }
+    CHECK(t >= 30.0 && t <= 90.2);
+    CHECK(count(&ev, "JETWAY_DOCK") == 1);
+    in.jetway_moving = 1; /* the sim moves it */
+    result |= run(&g, &in, 70.0);
+    CHECK(!(result & SL_GROUND_DEBOARD_NOW));
+    CHECK(g.deboard_wait_jetway);
+    in.jetway_moving = 0;
+    CHECK(sl_ground_step(&g, 0.1, &in) & SL_GROUND_DEBOARD_NOW);
+    CHECK(!g.deboard_wait_jetway);
+
+    /* The jetway does not come (cancelled): deboarding starts. */
+    make_jetway_ground(&g, &ev, SL_STATE_DEPARTED);
+    in = inputs(SL_STATE_ARRIVED, k_parked, 0);
+    in.jetway_moving = 1;
+    CHECK(!(run(&g, &in, 120.0) & SL_GROUND_DEBOARD_NOW));
+    sl_ground_force(&g, SL_GROUND_JETWAY, 0);
+    CHECK(!g.items[SL_GROUND_JETWAY].on);
+    CHECK(run(&g, &in, 0.2) & SL_GROUND_DEBOARD_NOW);
+
+    /* Option off: no jetway on arrival, no waiting. */
+    make_jetway_ground(&g, &ev, SL_STATE_DEPARTED);
+    g.opt.arrival_jetway = 0;
+    in = inputs(SL_STATE_ARRIVED, k_parked, 0);
+    CHECK(run(&g, &in, 61.0) & SL_GROUND_DEBOARD_NOW);
+    CHECK(!g.items[SL_GROUND_JETWAY].on);
+
+    /* Loaded, doors closed: retracts after 60-120 s, once. */
+    make_jetway_ground(&g, &ev, SL_STATE_IDLE);
+    in = inputs(SL_STATE_LOADING, k_parked, 1);
+    in.pax_doors_closed = 1;
+    run(&g, &in, 200.0); /* not armed while loading */
+    CHECK(g.items[SL_GROUND_JETWAY].on);
+    in.state = SL_STATE_LOADED;
+    in.pax_doors_closed = 0; /* the crew closes the doors */
+    run(&g, &in, 200.0);
+    CHECK(g.items[SL_GROUND_JETWAY].on);
+    in.pax_doors_closed = 1;
+    run(&g, &in, 59.0);
+    CHECK(g.items[SL_GROUND_JETWAY].on);
+    run(&g, &in, 62.0);
+    CHECK(!g.items[SL_GROUND_JETWAY].on);
+    /* Docked again by hand (late passenger): stays. */
+    sl_ground_set(&g, SL_GROUND_JETWAY, 1);
+    run(&g, &in, 300.0);
+    CHECK(g.items[SL_GROUND_JETWAY].on);
+
+    /* Option off: stays until the beacon goes on. */
+    make_jetway_ground(&g, &ev, SL_STATE_IDLE);
+    g.opt.departure_jetway = 0;
+    in = inputs(SL_STATE_LOADED, k_parked, 1);
+    in.pax_doors_closed = 1;
+    run(&g, &in, 300.0);
+    CHECK(g.items[SL_GROUND_JETWAY].on);
+    in.phase.beacon = 1;
+    run(&g, &in, 16.0);
+    CHECK(!g.items[SL_GROUND_JETWAY].on);
+}
+
+/* Flight start on the chocks: parking brake released once (8.5). */
+static void test_session_brake(void)
+{
+    sl_ground g;
+    events ev;
+    sl_ground_inputs in = inputs(SL_STATE_IDLE, k_parked, 1);
+
+    make_ground(&g, &ev, SL_STATE_IDLE);
+    CHECK(sl_ground_step(&g, 0.1, &in) & SL_GROUND_RELEASE_BRAKE);
+    CHECK(count(&ev, "BRAKE_RELEASED") == 1);
+    CHECK(!(run(&g, &in, 5.0) & SL_GROUND_RELEASE_BRAKE));
+
+    /* Brake already released, or the option off: nothing. */
+    make_ground(&g, &ev, SL_STATE_IDLE);
+    in.phase.parking_brake = 0;
+    CHECK(!(run(&g, &in, 1.0) & SL_GROUND_RELEASE_BRAKE));
+    in.phase.parking_brake = 1;
+    memset(&ev, 0, sizeof(ev));
+    sl_ground_init(&g, &g.opt, 3, on_event, &ev);
+    g.opt.session_start = 0;
+    sl_ground_reset(&g, SL_STATE_IDLE, &k_parked);
+    CHECK(!(run(&g, &in, 1.0) & SL_GROUND_RELEASE_BRAKE));
+    /* Starting in the air: nothing. */
+    make_ground(&g, &ev, SL_STATE_DEPARTED);
+    in.state = SL_STATE_DEPARTED;
+    CHECK(!(run(&g, &in, 1.0) & SL_GROUND_RELEASE_BRAKE));
+}
+
+/* Pushback truck called: no chocks, neither manual nor automatic. */
+static void test_no_chocks(void)
+{
+    sl_ground g;
+    events ev;
+    sl_ground_inputs in = inputs(SL_STATE_IDLE, k_parked, 1);
+
+    make_ground(&g, &ev, SL_STATE_IDLE);
+    sl_ground_set(&g, SL_GROUND_CHOCKS, 0);
+    g.no_chocks = 1;
+    sl_ground_set(&g, SL_GROUND_CHOCKS, 1);
+    CHECK(!g.items[SL_GROUND_CHOCKS].on);
+    in.state = SL_STATE_LOADED; /* would place them after 10-30 s */
+    run(&g, &in, 60.0);
+    CHECK(!g.items[SL_GROUND_CHOCKS].on);
+    CHECK(count(&ev, "CHOCKS_ON") == 0);
+    g.no_chocks = 0;
+    sl_ground_set(&g, SL_GROUND_CHOCKS, 1);
+    CHECK(g.items[SL_GROUND_CHOCKS].on);
+}
+
 void test_ground(void)
 {
+    test_session_brake();
+    test_no_chocks();
+    test_jetway_rules();
     test_loaded_chocks_brake();
     test_session_and_manual();
     test_departure_rules();

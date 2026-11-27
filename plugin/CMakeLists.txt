@@ -66,6 +66,8 @@ add_library(smartload_core STATIC
     src/doors.c
     src/engine.c
     src/ground.c
+    src/jetway.c
+    src/pushback.c
     src/load.c
     src/log.c
     src/net.c
@@ -179,6 +181,8 @@ if(SMARTLOAD_BUILD_TESTS)
         tests/test_config.c
         tests/test_engine.c
         tests/test_ground.c
+        tests/test_jetway.c
+        tests/test_pushback.c
         tests/test_profile.c
         tests/test_protocol.c
         tests/test_turn.c

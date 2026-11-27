@@ -9,6 +9,7 @@
 
 #include "XPLMDataAccess.h"
 #include "XPLMPlanes.h"
+#include "XPLMPlugin.h"
 #include "XPLMUtilities.h"
 
 #include <stdio.h>
@@ -167,6 +168,14 @@ static void xp_command_once(void *ctx, sl_simcmd cmd)
     }
 }
 
+static int xp_plugin_enabled(void *ctx, const char *signature)
+{
+    XPLMPluginID id = XPLMFindPluginBySignature(signature);
+
+    (void)ctx;
+    return id != XPLM_NO_PLUGIN_ID && XPLMIsPluginEnabled(id);
+}
+
 static void xp_versions(void *ctx, sl_sim_versions *out)
 {
     XPLMHostApplicationID host;
@@ -202,5 +211,6 @@ sl_sim_io sl_sim_xplm_init(void)
     io.dataref_info = xp_dataref_info;
     io.find_command = xp_find_command;
     io.command_once = xp_command_once;
+    io.plugin_enabled = xp_plugin_enabled;
     return io;
 }

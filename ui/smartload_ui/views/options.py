@@ -146,8 +146,10 @@ class OptionsView(QWidget):
         self.auto_checks = {}
         for key, text, tip in (
                 ("session_start_ground_services",
-                 "Flight start: chocks and GPU when starting at a gate",
-                 ""),
+                 "Flight start: chocks, GPU and jetway when starting at a "
+                 "gate",
+                 "The parking brake is released once the chocks are in "
+                 "place"),
                 ("loaded_chocks_release_brake",
                  "Loading complete: set chocks, release parking brake",
                  "As in the Airbus procedure the aircraft then rests on the "
@@ -159,11 +161,23 @@ class OptionsView(QWidget):
                  "Departure: remove chocks when the parking brake is set",
                  ""),
                 ("remove_on_beacon",
-                 "Departure: remove chocks and GPU at beacon on", ""),
+                 "Departure: remove chocks, GPU and jetway at beacon on", ""),
+                ("departure_jetway",
+                 "Departure: retract jetway when boarded and doors closed",
+                 "1-2 min after boarding is complete and all passenger "
+                 "doors are closed"),
+                ("pushback", "Departure: control Better Pushback",
+                 "Plan pushback in the Load tab; the truck is called once "
+                 "loading is complete, chocks and GPU are removed and the "
+                 "jetway retracts. The parking brake stays with the pilot"),
                 ("arrival_chocks",
                  "Arrival: set chocks after engine shutdown", ""),
                 ("arrival_gpu", "Arrival: set GPU after engine shutdown",
                  ""),
+                ("arrival_jetway",
+                 "Arrival: dock jetway after engine shutdown",
+                 "Automatic deboarding waits until the jetway is docked; "
+                 "Deboard starts it at once"),
                 ("auto_deboard", "Arrival: deboard automatically", "")):
             check = QCheckBox(text)
             check.setToolTip(tip)

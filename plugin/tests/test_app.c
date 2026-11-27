@@ -6,6 +6,9 @@
  * M1 protocol flows against the app with the mock simulator.
  */
 #include "test.h"
+
+#include "jetway.h"
+#include "pushback.h"
 #include "test_client.h"
 
 #include "engine.h"
@@ -16,6 +19,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+static void tick(sl_app *app, sl_sim_mock *mock, double seconds);
 
 static const cJSON *payload(const cJSON *msg)
 {
@@ -294,6 +299,8 @@ static void test_real_time_and_options(void)
     int i;
 
     connect_and_greet(&c, app);
+    /* The jetway docked at session start has arrived. */
+    tick(app, &mock, SL_JETWAY_NATIVE_MOVE_S + 1.0);
     CHECK(error_code_is(
         request(&c, app,
                 "{\"type\":\"set_options\",\"id\":1,"
@@ -675,6 +682,10 @@ static void test_toliss(void)
     CHECK(sl_sim_mock_get(&mock, "AirbusFBW/Chocks", 0) == 1.0f);
     CHECK(sl_sim_mock_get(&mock, "AirbusFBW/EnableExternalPower", 0)
           == 1.0f);
+    /* Flight start on the chocks: parking brake lever released (8.5). */
+    tick(app, &mock, 0.5);
+    CHECK(sl_sim_mock_command_count(&mock, "toliss_airbus/park_brake_release")
+          == 1);
 
     connect_and_greet(&c, app);
     msg = expect(&c, app, "aircraft");
@@ -710,10 +721,10 @@ static void test_toliss(void)
           < 0.5);
     CHECK(sl_sim_mock_get(&mock, "AirbusFBW/WriteFOB", 0) >= 5000.0f);
     /* Loaded: chocks in place, the ToLiss parking brake lever released
-     * with its own command (once). */
+     * with its own command (once more; the mock lever does not move). */
     tick(app, &mock, 1.0);
     CHECK(sl_sim_mock_command_count(&mock, "toliss_airbus/park_brake_release")
-          == 1);
+          == 2);
     CHECK(sl_sim_mock_get(&mock, "AirbusFBW/PaxDistrib", 0) > 0.3f
           && sl_sim_mock_get(&mock, "AirbusFBW/PaxDistrib", 0) < 0.7f);
 
@@ -811,9 +822,13 @@ static void test_doors_and_distribution(void)
                          "\"payload\":{\"factor\":10}}\n")));
     CHECK(is_ack(request(&c, app, "{\"type\":\"start\",\"id\":5}\n")));
     tick(app, &mock, 1.0);
-    CHECK(sl_sim_mock_get(&mock, PAX_MODE, 0) == 2.0f);
+    /* The jetway docked at session start is still moving (X-Plane's,
+     * 45 s): L1 waits for it. */
+    CHECK(sl_sim_mock_get(&mock, PAX_MODE, 0) == 0.0f);
     CHECK(sl_sim_mock_get(&mock, CARGO_MODE, 0) == 2.0f);
     CHECK(sl_sim_mock_get(&mock, CARGO_MODE, 1) == 0.0f);
+    tick(app, &mock, SL_JETWAY_NATIVE_MOVE_S);
+    CHECK(sl_sim_mock_get(&mock, PAX_MODE, 0) == 2.0f);
 
     /* The user closes L1 during boarding: boarding waits. */
     CHECK(tick_until_boarding(app, &mock));
@@ -836,6 +851,11 @@ static void test_doors_and_distribution(void)
     tick(app, &mock, 20.0); /* 200 s sim time at 10x */
     CHECK(sl_sim_mock_get(&mock, PAX_MODE, 0) == 0.0f);
     CHECK(sl_sim_mock_get(&mock, CARGO_MODE, 0) == 0.0f);
+    /* Boarded, doors closed: the jetway retracts 1-2 min later. */
+    tick(app, &mock, 13.0);
+    sl_app_status(app, &st);
+    CHECK(st.jetway == 0);
+    CHECK(sl_sim_mock_command_count(&mock, "sim/ground_ops/jetway") == 2);
     close(c.fd);
     sl_app_destroy(app);
 }
@@ -1124,8 +1144,402 @@ static void test_export(void)
     rmdir(dir);
 }
 
+#define JW_TOGGLE "sim/ground_ops/jetway"
+#define JW_STATUS "opensam/jetway/status"
+
+static const char *ground_str(const cJSON *msg, const char *key)
+{
+    const cJSON *g = cJSON_GetObjectItemCaseSensitive(payload(msg), "ground");
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(g, key);
+
+    return cJSON_IsString(v) ? v->valuestring : "";
+}
+
+static void test_jetway_native(void)
+{
+    sl_sim_mock mock;
+    sl_app *app = make_app(&mock);
+    test_client c;
+    cJSON *msg;
+    sl_status st;
+    int deboarding;
+    int waited = 0;
+    int i;
+
+    /* Session start at a gate: X-Plane's jetway docks (45 s). */
+    CHECK(client_connect(&c, sl_app_port(app)) == 0);
+    client_send(&c, "{\"type\":\"hello\",\"payload\":{\"protocol\":1}}\n");
+    msg = expect(&c, app, "aircraft");
+    CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(
+        cJSON_GetObjectItemCaseSensitive(payload(msg), "capabilities"),
+        "jetway")));
+    CHECK(strcmp(cJSON_GetObjectItemCaseSensitive(
+                     cJSON_GetObjectItemCaseSensitive(payload(msg),
+                                                      "capabilities"),
+                     "jetway_provider")->valuestring,
+                 "native") == 0);
+    cJSON_Delete(msg);
+    CHECK(sl_sim_mock_command_count(&mock, JW_TOGGLE) == 1);
+    msg = get_state(&c, app);
+    CHECK(bool_at(msg, "jetway"));
+    CHECK(strcmp(ground_str(msg, "jetway_status"), "moving") == 0);
+    cJSON_Delete(msg);
+    g_recv_dt = 0.0;
+    tick(app, &mock, SL_JETWAY_NATIVE_MOVE_S + 1.0);
+    msg = get_state(&c, app);
+    CHECK(strcmp(ground_str(msg, "jetway_status"), "docked") == 0);
+    cJSON_Delete(msg);
+
+    /* Manual: request and X-Plane command. */
+    CHECK(error_code_is(request(&c, app,
+                                "{\"type\":\"ground\",\"id\":1,"
+                                "\"payload\":{\"jetway\":1}}\n"),
+                        "bad_value"));
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"ground\",\"id\":2,"
+                         "\"payload\":{\"jetway\":false}}\n")));
+    CHECK(sl_sim_mock_command_count(&mock, JW_TOGGLE) == 2);
+    sl_app_run_command(app, SL_CMD_JETWAY_TOGGLE);
+    sl_app_status(app, &st);
+    CHECK(st.jetway == 1);
+    CHECK(sl_sim_mock_command_count(&mock, JW_TOGGLE) == 3);
+    CHECK(strcmp(sl_command_name(SL_CMD_JETWAY_TOGGLE),
+                 "smartLoad/jetway_toggle") == 0);
+
+    /* Departure with the jetway docked: retracted at once. */
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_loadsheet\",\"id\":3,\"payload\":"
+                         "{\"pax\":50,\"block_fuel_kg\":3000}}\n")));
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_time_factor\",\"id\":4,"
+                         "\"payload\":{\"factor\":0}}\n")));
+    CHECK(is_ack(request(&c, app, "{\"type\":\"start\",\"id\":5}\n")));
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_time_factor\",\"id\":6,"
+                         "\"payload\":{\"factor\":1}}\n")));
+    sl_sim_mock_set(&mock, BRAKE_REF, 0, 0.0f);
+    sl_sim_mock_set(&mock, ENGINE_REF, 0, 1.0f);
+    tick(app, &mock, 0.5);
+    sl_app_status(app, &st);
+    CHECK(st.state == SL_STATE_DEPARTED && st.jetway == 0);
+    CHECK(sl_sim_mock_command_count(&mock, JW_TOGGLE) == 4);
+
+    /* Arrival: the jetway docks after 30-90 s, deboarding (60 s) waits
+     * until it is docked. */
+    sl_sim_mock_set(&mock, ENGINE_REF, 0, 0.0f);
+    sl_sim_mock_set(&mock, BRAKE_REF, 0, 1.0f);
+    deboarding = 0;
+    for (i = 0; i < 300 && !deboarding; i++) {
+        tick(app, &mock, 1.0);
+        msg = get_state(&c, app);
+        waited |= bool_at(msg, "deboard_wait_jetway");
+        deboarding = strcmp(payload_str(msg, "state"), "UNLOADING") == 0;
+        if (deboarding) {
+            CHECK(strcmp(ground_str(msg, "jetway_status"), "docked") == 0);
+        }
+        cJSON_Delete(msg);
+    }
+    CHECK(deboarding && waited);
+    CHECK(sl_sim_mock_command_count(&mock, JW_TOGGLE) == 5);
+    g_recv_dt = 0.01;
+    close(c.fd);
+    sl_app_destroy(app);
+}
+
+static void test_jetway_opensam(void)
+{
+    sl_sim_mock mock;
+    sl_sim_io sim = sl_sim_mock_init(&mock);
+    sl_config cfg;
+    sl_app *app;
+    test_client c;
+    cJSON *msg;
+    sl_status st;
+    int i;
+
+    sl_sim_mock_add_opensam(&mock);
+    sl_config_defaults(&cfg);
+    cfg.port = 0;
+    app = sl_app_create(&cfg, &sim, NULL);
+    CHECK(sl_sim_mock_command_count(&mock, "openSAM/dock_jwy") == 1);
+    CHECK(sl_sim_mock_command_count(&mock, JW_TOGGLE) == 0);
+    connect_and_greet(&c, app);
+    msg = get_state(&c, app);
+    CHECK(strcmp(ground_str(msg, "jetway_status"), "docked") == 0);
+    cJSON_Delete(msg);
+
+    /* Retracted from openSAM's menu: taken over. */
+    g_recv_dt = 0.0;
+    sl_sim_mock_set(&mock, JW_STATUS, 0, 1.0f);
+    tick(app, &mock, 0.5);
+    sl_app_status(app, &st);
+    CHECK(st.jetway == 0);
+    CHECK(sl_sim_mock_command_count(&mock, "openSAM/undock_jwy") == 0);
+
+    /* No jetway at this stand: the request ends. */
+    sl_sim_mock_set(&mock, JW_STATUS, 0, 0.0f);
+    sl_app_run_command(app, SL_CMD_JETWAY_TOGGLE);
+    sl_sim_mock_set(&mock, JW_STATUS, 0, 0.0f); /* the mock docked */
+    sl_app_status(app, &st);
+    CHECK(st.jetway == 1);
+    tick(app, &mock, SL_JETWAY_NO_JETWAY_S + 1.0);
+    sl_app_status(app, &st);
+    CHECK(st.jetway == 0);
+
+    /* Boarding waits while the jetway moves. */
+    sl_sim_mock_set(&mock, JW_STATUS, 0, 1.0f);
+    sl_app_run_command(app, SL_CMD_JETWAY_TOGGLE);
+    sl_sim_mock_set(&mock, JW_STATUS, 0, -1.0f);
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_loadsheet\",\"id\":1,\"payload\":"
+                         "{\"pax\":50,\"block_fuel_kg\":3000}}\n")));
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_time_factor\",\"id\":2,"
+                         "\"payload\":{\"factor\":10}}\n")));
+    CHECK(is_ack(request(&c, app, "{\"type\":\"start\",\"id\":3}\n")));
+    msg = NULL;
+    for (i = 0; i < 110; i++) {
+        tick(app, &mock, 1.0);
+        cJSON_Delete(msg);
+        msg = get_state(&c, app);
+        if (op_blocked_by(msg, "pax", "waiting for jetway")) {
+            break;
+        }
+    }
+    CHECK(op_blocked_by(msg, "pax", "waiting for jetway"));
+    cJSON_Delete(msg);
+    sl_sim_mock_set(&mock, JW_STATUS, 0, 2.0f);
+    tick(app, &mock, 0.5);
+    msg = get_state(&c, app);
+    CHECK(!op_blocked_by(msg, "pax", "waiting for jetway"));
+    cJSON_Delete(msg);
+    g_recv_dt = 0.01;
+    close(c.fd);
+    sl_app_destroy(app);
+}
+
+static void test_jetway_no_control(void)
+{
+    sl_sim_mock mock;
+    sl_sim_io sim = sl_sim_mock_init(&mock);
+    sl_config cfg;
+    sl_app *app;
+    test_client c;
+    int i;
+
+    for (i = 0; i < mock.n_cmds; i++) {
+        if (strcmp(mock.cmds[i].name, JW_TOGGLE) == 0) {
+            mock.cmds[i].name[0] = '\0';
+        }
+    }
+    sl_config_defaults(&cfg);
+    cfg.port = 0;
+    app = sl_app_create(&cfg, &sim, NULL);
+    connect_and_greet(&c, app);
+    CHECK(error_code_is(request(&c, app,
+                                "{\"type\":\"ground\",\"id\":1,"
+                                "\"payload\":{\"jetway\":true}}\n"),
+                        "no_jetway"));
+    close(c.fd);
+    sl_app_destroy(app);
+}
+
+/* ---- Better Pushback (docs/SPEC.md, 8.8) -------------------------------- */
+
+static const char *pb_str(const cJSON *msg, const char *key)
+{
+    const cJSON *o = cJSON_GetObjectItemCaseSensitive(payload(msg),
+                                                      "pushback");
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(o, key);
+
+    return cJSON_IsString(v) ? v->valuestring : "";
+}
+
+static int pb_waits_for(const cJSON *msg, const char *what)
+{
+    const cJSON *o = cJSON_GetObjectItemCaseSensitive(payload(msg),
+                                                      "pushback");
+    const cJSON *item;
+
+    cJSON_ArrayForEach(item,
+                       cJSON_GetObjectItemCaseSensitive(o, "waiting_for")) {
+        if (cJSON_IsString(item) && strcmp(item->valuestring, what) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static const char *pb_status(test_client *c, sl_app *app)
+{
+    static char status[32];
+    cJSON *msg = get_state(c, app);
+
+    snprintf(status, sizeof(status), "%s", pb_str(msg, "status"));
+    cJSON_Delete(msg);
+    return status;
+}
+
+static void test_pushback_flow(void)
+{
+    sl_sim_mock mock;
+    sl_app *app = make_app(&mock);
+    test_client c;
+    cJSON *msg;
+    sl_status st;
+    int i;
+
+    /* Without Better Pushback. */
+    connect_and_greet(&c, app);
+    CHECK(strcmp(pb_status(&c, app), "unavailable") == 0);
+    CHECK(error_code_is(request(&c, app,
+                                "{\"type\":\"pushback\",\"id\":1,"
+                                "\"payload\":{\"action\":\"plan\"}}\n"),
+                        "pushback_unavailable"));
+    /* Flight start on the chocks: the parking brake is released. */
+    CHECK(sl_sim_mock_get(&mock, BRAKE_REF, 0) == 0.0f);
+
+    sl_sim_mock_add_better_pushback(&mock);
+    tick(app, &mock, SL_BP_DETECT_S + 0.5);
+    msg = get_state(&c, app);
+    CHECK(strcmp(pb_str(msg, "status"), "not_planned") == 0);
+    CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(
+        cJSON_GetObjectItemCaseSensitive(payload(msg), "pushback"),
+        "available")));
+    cJSON_Delete(msg);
+    CHECK(error_code_is(request(&c, app,
+                                "{\"type\":\"pushback\",\"id\":2,"
+                                "\"payload\":{\"action\":\"start\"}}\n"),
+                        "bad_value"));
+
+    /* Planned during preparation: waits for everything. */
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"pushback\",\"id\":3,"
+                         "\"payload\":{\"action\":\"plan\"}}\n")));
+    CHECK(sl_sim_mock_command_count(&mock, "BetterPushback/start_planner")
+          == 1);
+    tick(app, &mock, 0.5);
+    msg = get_state(&c, app);
+    CHECK(strcmp(pb_str(msg, "status"), "waiting") == 0);
+    CHECK(pb_waits_for(msg, "loading") && pb_waits_for(msg, "chocks")
+          && pb_waits_for(msg, "gpu") && pb_waits_for(msg, "jetway")
+          && pb_waits_for(msg, "parking_brake")
+          && !pb_waits_for(msg, "stopped"));
+    cJSON_Delete(msg);
+
+    /* Loaded (instant, ground crew too). */
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_loadsheet\",\"id\":4,\"payload\":"
+                         "{\"pax\":50,\"block_fuel_kg\":3000}}\n")));
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_time_factor\",\"id\":5,"
+                         "\"payload\":{\"factor\":0}}\n")));
+    CHECK(is_ack(request(&c, app, "{\"type\":\"start\",\"id\":6}\n")));
+    tick(app, &mock, 0.5);
+    sl_app_status(app, &st);
+    CHECK(st.state == SL_STATE_LOADED);
+    /* Jetway retracting (boarded): no longer waited for. */
+    msg = get_state(&c, app);
+    CHECK(!pb_waits_for(msg, "loading") && !pb_waits_for(msg, "jetway"));
+    CHECK(pb_waits_for(msg, "chocks") && pb_waits_for(msg, "gpu"));
+    cJSON_Delete(msg);
+
+    /* EXT PWR off, parking brake set: GPU and chocks removed, the truck
+     * is called. */
+    sl_sim_mock_set(&mock, GPU_REF, 0, 1.0f);
+    tick(app, &mock, 0.5);
+    sl_sim_mock_set(&mock, GPU_REF, 0, 0.0f);
+    tick(app, &mock, 0.5);
+    CHECK(sl_sim_mock_command_count(&mock, "BetterPushback/start") == 0);
+    sl_sim_mock_set(&mock, BRAKE_REF, 0, 1.0f);
+    tick(app, &mock, 1.0);
+    CHECK(sl_sim_mock_command_count(&mock, "BetterPushback/start") == 1);
+    CHECK(strcmp(pb_status(&c, app), "driving_up") == 0);
+
+    /* No chocks while the truck is there. */
+    CHECK(error_code_is(request(&c, app,
+                                "{\"type\":\"ground\",\"id\":7,"
+                                "\"payload\":{\"chocks\":true}}\n"),
+                        "pushback_active"));
+
+    /* Connected; the pilot releases the brake (smartLoad does not). */
+    sl_sim_mock_set(&mock, "bp/connected", 0, 1.0f);
+    sl_sim_mock_set(&mock, "bp/anim/lift", 0, 1.0f);
+    tick(app, &mock, 5.0);
+    CHECK(strcmp(pb_status(&c, app), "connected") == 0);
+    CHECK(sl_sim_mock_get(&mock, BRAKE_REF, 0) == 1.0f);
+    sl_sim_mock_set(&mock, BRAKE_REF, 0, 0.0f);
+    sl_sim_mock_set(&mock, "sim/flightmodel/position/groundspeed", 0, 1.0f);
+    tick(app, &mock, 1.0);
+    CHECK(strcmp(pb_status(&c, app), "pushing") == 0);
+    sl_app_status(app, &st);
+    CHECK(st.state == SL_STATE_DEPARTED);
+
+    /* End of the route: the pilot sets the brake, smartLoad says "OK to
+     * disconnect". */
+    sl_sim_mock_set(&mock, "bp/op_complete", 0, 1.0f);
+    sl_sim_mock_set(&mock, "sim/flightmodel/position/groundspeed", 0, 0.0f);
+    tick(app, &mock, 5.0);
+    CHECK(strcmp(pb_status(&c, app), "stopped") == 0);
+    CHECK(sl_sim_mock_get(&mock, BRAKE_REF, 0) == 0.0f);
+    CHECK(sl_sim_mock_command_count(&mock, "BetterPushback/disconnect")
+          == 0);
+    sl_sim_mock_set(&mock, BRAKE_REF, 0, 1.0f);
+    tick(app, &mock, 1.0);
+    CHECK(strcmp(pb_status(&c, app), "disconnecting") == 0);
+    CHECK(sl_sim_mock_command_count(&mock, "BetterPushback/disconnect")
+          >= 1);
+    sl_sim_mock_set(&mock, "bp/connected", 0, 0.0f);
+    sl_sim_mock_set(&mock, "bp/anim/clear_signal", 0, 1.0f);
+    tick(app, &mock, 1.0);
+    msg = get_state(&c, app);
+    CHECK(strcmp(pb_str(msg, "status"), "released") == 0);
+    CHECK(strcmp(pb_str(msg, "clear_side"), "right") == 0);
+    cJSON_Delete(msg);
+    sl_sim_mock_set(&mock, "bp/started", 0, 0.0f);
+    sl_sim_mock_set(&mock, "bp/op_complete", 0, 0.0f);
+    sl_sim_mock_set(&mock, "bp/anim/clear_signal", 0, 0.0f);
+
+    /* Engines and beacon off after the pushback: no arrival until the
+     * engines have run. */
+    tick(app, &mock, 30.0);
+    sl_app_status(app, &st);
+    CHECK(st.state == SL_STATE_DEPARTED && st.chocks == 0);
+    CHECK(strcmp(pb_status(&c, app), "released") == 0);
+    sl_sim_mock_set(&mock, ENGINE_REF, 0, 1.0f);
+    tick(app, &mock, 1.0);
+    sl_sim_mock_set(&mock, ENGINE_REF, 0, 0.0f);
+    for (i = 0; i < 30 && st.state == SL_STATE_DEPARTED; i++) {
+        tick(app, &mock, 1.0);
+        sl_app_status(app, &st);
+    }
+    CHECK(st.state != SL_STATE_DEPARTED); /* arrived (instant: unloaded) */
+    CHECK(strcmp(pb_status(&c, app), "not_planned") == 0);
+
+    /* Option off: status "off", requests refused; command names. */
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"set_options\",\"id\":8,\"payload\":"
+                         "{\"auto\":{\"pushback\":false}}}\n")));
+    tick(app, &mock, 0.5);
+    CHECK(strcmp(pb_status(&c, app), "off") == 0);
+    CHECK(error_code_is(request(&c, app,
+                                "{\"type\":\"pushback\",\"id\":9,"
+                                "\"payload\":{\"action\":\"plan\"}}\n"),
+                        "pushback_unavailable"));
+    CHECK(strcmp(sl_command_name(SL_CMD_PUSHBACK_PLAN),
+                 "smartLoad/pushback_plan") == 0);
+    CHECK(strcmp(sl_command_name(SL_CMD_PUSHBACK_CANCEL),
+                 "smartLoad/pushback_cancel") == 0);
+    close(c.fd);
+    sl_app_destroy(app);
+}
+
 void test_app(void)
 {
+    test_pushback_flow();
+    test_jetway_native();
+    test_jetway_opensam();
+    test_jetway_no_control();
     test_export();
     test_adapter_override_and_door_rates();
     test_seed_and_single_ops();

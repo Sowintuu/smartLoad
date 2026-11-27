@@ -67,6 +67,9 @@ typedef struct sl_sim_io {
     /* X-Plane commands. Running a NULL handle does nothing. */
     sl_simcmd (*find_command)(void *ctx, const char *name);
     void (*command_once)(void *ctx, sl_simcmd cmd);
+
+    /* 1 if the plugin with this signature is loaded and enabled. */
+    int (*plugin_enabled)(void *ctx, const char *signature);
 } sl_sim_io;
 
 #endif /* SL_SIM_IO_H */
