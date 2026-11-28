@@ -3,6 +3,14 @@
 All notable changes. Versions follow semantic versioning; X.Y.ZbN are
 betas (stage branch, SkunkCrafts Updater channel Beta).
 
+## [0.2.1b1] – 2026-11-28
+
+### Control window
+- SimBrief import works on Linux distributions other than Debian/Ubuntu
+  (e.g. Fedora, Arch, openSUSE): the release build no longer fails with
+  "CERTIFICATE_VERIFY_FAILED". If the system certificate store is not
+  found, the usual CA bundle locations and a bundled certifi file are used.
+
 ## [0.2.0] – 2026-11-28
 
 First published release.

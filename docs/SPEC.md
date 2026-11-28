@@ -1635,6 +1635,15 @@ export are in the Options, M4.)
 - Warning if the SimBrief aircraft type does not match the loaded aircraft.
 - Errors (no network, wrong ID, no OFP) are shown in the UI; nothing is sent
   to the plugin in that case.
+- TLS (`smartload_ui/tls.py`, 2026-11-28): the system certificate store
+  first (it holds locally added CAs). The PyInstaller build carries the
+  build machine's OpenSSL, whose built-in paths (Ubuntu `/usr/lib/ssl`)
+  are missing on e.g. Fedora or Arch, so no CA was loaded
+  (`CERTIFICATE_VERIFY_FAILED`). If no system CA is found, the first
+  existing common bundle (`/etc/ssl/certs/ca-certificates.crt`,
+  `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem`, ...) is
+  loaded, else `/etc/ssl/certs` plus the certifi bundle. certifi is only
+  installed into the release build, not a runtime dependency.
 
 ### 12.4 UI settings
 
