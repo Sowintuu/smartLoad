@@ -9,6 +9,12 @@
  * derived from bp/started, bp/connected, bp/op_complete, two tug animation
  * datarefs and the parking brake. smartLoad never moves the parking brake
  * for the pushback; the pilot does.
+ *
+ * The truck is called with BetterPushback/connect_first ("late plan"): it
+ * connects without a route and waits with the nose wheel lifted until the
+ * pilot has drawn the route, so the route follows the ATC clearance
+ * (8.8.4). Better Pushback refuses its planner once a pushback runs
+ * outside this mode.
  */
 #ifndef SL_PUSHBACK_H
 #define SL_PUSHBACK_H
@@ -27,11 +33,12 @@
 typedef enum sl_pb_status {
     SL_PB_UNAVAILABLE = 0,
     SL_PB_OFF,            /* option auto.pushback off */
-    SL_PB_NOT_PLANNED,
-    SL_PB_WAITING,        /* planned, conditions missing (waiting_for) */
+    SL_PB_NOT_REQUESTED,  /* cancelled for this flight, or failed */
+    SL_PB_WAITING,        /* requested, conditions missing (waiting_for) */
     SL_PB_DRIVING_UP,
     SL_PB_WAITING_BRAKE,  /* truck called, parking brake not set */
     SL_PB_CONNECTING,
+    SL_PB_WAITING_ROUTE,  /* connected, BP waits for the route */
     SL_PB_CONNECTED,      /* pilot releases the parking brake to push */
     SL_PB_PUSHING,
     SL_PB_STOPPED,        /* route done, pilot sets the parking brake */
@@ -53,6 +60,7 @@ typedef enum sl_pb_status {
 
 typedef struct sl_pb_inputs {
     int enabled;        /* option auto.pushback */
+    int open_planner;   /* option auto.pushback_planner */
     unsigned missing;   /* SL_PB_WAIT_* not fulfilled */
     int parking_brake;
     int on_ground;
@@ -64,17 +72,20 @@ typedef struct sl_pushback {
     const sl_sim_io *sim;
     int available;
     double detect_in;     /* s until the next detection */
-    sl_simcmd cmd_start;
+    sl_simcmd cmd_start;    /* also opens the planner in the late plan */
+    sl_simcmd cmd_connect;  /* BetterPushback/connect_first */
     sl_simcmd cmd_stop;
-    sl_simcmd cmd_planner;
     sl_simcmd cmd_disco;
     sl_dataref started_ref;
     sl_dataref connected_ref;
     sl_dataref complete_ref;
+    sl_dataref plan_ref;    /* bp/plan_complete: route fixed */
     sl_dataref lift_ref;    /* only after BP created its first tug */
     sl_dataref clear_ref;   /* same */
-    int planned;            /* "Plan pushback" pressed */
-    int called;             /* BetterPushback/start sent, not yet started */
+    int requested;          /* call the truck when ready (default 1) */
+    int planned;            /* route fixed (bp/plan_complete) */
+    int planner_opened;     /* planner opened by the option */
+    int called;             /* connect_first sent, not yet started */
     double call_s;          /* s since the call */
     int active;             /* bp/started seen 1 */
     int own;                /* the active pushback was called by smartLoad */
@@ -101,8 +112,11 @@ void sl_pushback_update(sl_pushback *pb, double dt, const sl_pb_inputs *in);
 
 /*
  * Requests. Return NULL or an error code: "pushback_unavailable",
- * "not_on_ground", "invalid_state".
+ * "not_on_ground", "invalid_state". Request arms the automatic truck call
+ * again (after Cancel or a failure); Plan opens the planner while the
+ * truck waits for the route; Cancel stops the call or the pushback.
  */
+const char *sl_pushback_request(sl_pushback *pb, int enabled);
 const char *sl_pushback_plan(sl_pushback *pb, int enabled, int on_ground);
 const char *sl_pushback_cancel(sl_pushback *pb, int enabled);
 

@@ -128,3 +128,10 @@ def test_pushback():
     assert display.pushback_text(pushing) == (
         "Pushback in progress (started in Better Pushback)")
     assert display.pushback_dot({"status": "failed"}) == "failed"
+    route = {"status": "waiting_route", "own": True}
+    assert display.pushback_text(route) == (
+        "Connected – Plan pushback once cleared by ATC")
+    assert display.pushback_dot(route) == "moving"
+    none = {"status": "not_requested", "own": False}
+    assert display.pushback_text(none).startswith("No pushback")
+    assert display.pushback_dot(none) == "unset"

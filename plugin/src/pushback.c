@@ -14,8 +14,9 @@
 const char *sl_pb_status_name(sl_pb_status status)
 {
     static const char *const names[SL_PB_STATUS_COUNT] = {
-        "unavailable", "off", "not_planned", "waiting", "driving_up",
-        "waiting_brake", "connecting", "connected", "pushing", "stopped",
+        "unavailable", "off", "not_requested", "waiting", "driving_up",
+        "waiting_brake", "connecting", "waiting_route", "connected",
+        "pushing", "stopped",
         "disconnecting", "disconnected", "released", "failed"};
 
     return status < SL_PB_STATUS_COUNT ? names[status] : "";
@@ -42,6 +43,7 @@ void sl_pushback_init(sl_pushback *pb, const sl_sim_io *sim,
                       sl_event_cb on_event, void *user)
 {
     memset(pb, 0, sizeof(*pb));
+    pb->requested = 1;
     pb->sim = sim;
     pb->on_event = on_event;
     pb->user = user;
@@ -76,18 +78,21 @@ void sl_pushback_detect(sl_pushback *pb)
     pb->detect_in = SL_BP_DETECT_S;
     pb->cmd_start = enabled ? find_cmd(pb, "BetterPushback/start") : NULL;
     pb->cmd_stop = enabled ? find_cmd(pb, "BetterPushback/stop") : NULL;
-    pb->cmd_planner = enabled ? find_cmd(pb, "BetterPushback/start_planner")
+    pb->cmd_connect = enabled ? find_cmd(pb, "BetterPushback/connect_first")
                               : NULL;
     pb->cmd_disco = enabled ? find_cmd(pb, "BetterPushback/disconnect")
                             : NULL;
     pb->started_ref = enabled ? find(pb, "bp/started") : NULL;
     pb->connected_ref = enabled ? find(pb, "bp/connected") : NULL;
     pb->complete_ref = enabled ? find(pb, "bp/op_complete") : NULL;
+    pb->plan_ref = enabled ? find(pb, "bp/plan_complete") : NULL;
     /* Created by BP together with its first tug, i.e. maybe later. */
     pb->lift_ref = enabled ? find(pb, "bp/anim/lift") : NULL;
     pb->clear_ref = enabled ? find(pb, "bp/anim/clear_signal") : NULL;
-    pb->available = pb->cmd_start != NULL && pb->started_ref != NULL
-                    && pb->connected_ref != NULL;
+    /* connect_first and bp/plan_complete: the late plan (8.8.4). */
+    pb->available = pb->cmd_start != NULL && pb->cmd_connect != NULL
+                    && pb->started_ref != NULL && pb->connected_ref != NULL
+                    && pb->plan_ref != NULL;
     if (pb->available != was) {
         SL_INFO("pushback: Better Pushback %s",
                 pb->available ? "found" : "not available");
@@ -116,6 +121,11 @@ static sl_pb_status running_status(sl_pushback *pb, const sl_pb_inputs *in)
     float clear = get_f(pb, pb->clear_ref);
     /* Without the animation dataref connecting cannot be told apart. */
     int lifted = pb->lift_ref == NULL || get_f(pb, pb->lift_ref) >= LIFT_UP;
+    /* Only set in the late plan, i.e. for the truck called by smartLoad;
+     * a pushback started in BP has its route already. */
+    int route = !pb->own || get_i(pb, pb->plan_ref) != 0;
+
+    pb->planned = pb->own && route;
 
     if (clear != 0.0f) {
         pb->released = 1;
@@ -133,6 +143,10 @@ static sl_pb_status running_status(sl_pushback *pb, const sl_pb_inputs *in)
     }
     if (!lifted) {
         return SL_PB_CONNECTING;
+    }
+    if (!route) {
+        /* BP holds here whatever the parking brake does. */
+        return SL_PB_WAITING_ROUTE;
     }
     return in->parking_brake ? SL_PB_CONNECTED : SL_PB_PUSHING;
 }
@@ -153,15 +167,25 @@ static void report(sl_pushback *pb, sl_pb_status from, sl_pb_status to)
                          : "Pushback truck driving up");
         }
         break;
+    case SL_PB_WAITING_ROUTE:
+        if (from < SL_PB_WAITING_ROUTE) {
+            emit(pb, SL_LOG_INFO, "PUSHBACK_WAITING_ROUTE",
+                 "Truck connected: Plan pushback once cleared by ATC");
+        }
+        break;
     case SL_PB_CONNECTED:
-        if (from == SL_PB_CONNECTING) {
+        if (from == SL_PB_CONNECTING || from == SL_PB_WAITING_ROUTE) {
             emit(pb, SL_LOG_INFO, "PUSHBACK_CONNECTED",
-                 "Truck connected: release the parking brake to start "
-                 "the pushback");
+                 from == SL_PB_WAITING_ROUTE
+                     ? "Route set: release the parking brake to start the "
+                       "pushback"
+                     : "Truck connected: release the parking brake to "
+                       "start the pushback");
         }
         break;
     case SL_PB_PUSHING:
-        if (from == SL_PB_CONNECTED || from == SL_PB_CONNECTING) {
+        if (from == SL_PB_CONNECTED || from == SL_PB_CONNECTING
+            || from == SL_PB_WAITING_ROUTE) {
             emit(pb, SL_LOG_INFO, "PUSHBACK_STARTED", "Pushback in progress");
         }
         break;
@@ -191,12 +215,14 @@ static sl_pb_status idle_status(sl_pushback *pb, double dt,
     if (pb->active) {
         /* Better Pushback finished or gave up. */
         pb->active = 0;
+        pb->planned = 0;
         if (pb->cancelled) {
+            /* Not called again for this flight. */
             pb->cancelled = 0;
-            pb->planned = 0;
+            pb->requested = 0;
         } else if (!pb->released) {
             pb->failed = 1;
-            pb->planned = 0;
+            pb->requested = 0;
             emit(pb, SL_LOG_WARN, "PUSHBACK_FAILED",
                  "Better Pushback stopped (see the X-Plane message)");
         }
@@ -208,7 +234,7 @@ static sl_pb_status idle_status(sl_pushback *pb, double dt,
             return SL_PB_DRIVING_UP;
         }
         pb->called = 0;
-        pb->planned = 0;
+        pb->requested = 0;
         pb->failed = 1;
         emit(pb, SL_LOG_WARN, "PUSHBACK_FAILED",
              "Better Pushback did not start (see the X-Plane message)");
@@ -219,14 +245,15 @@ static sl_pb_status idle_status(sl_pushback *pb, double dt,
     if (pb->failed) {
         return SL_PB_FAILED;
     }
-    if (!pb->planned) {
-        return SL_PB_NOT_PLANNED;
+    if (!pb->requested) {
+        return SL_PB_NOT_REQUESTED;
     }
     if (in->missing != 0) {
         return SL_PB_WAITING;
     }
+    /* Without a route: it is drawn once the truck is connected. */
     SL_INFO("pushback: conditions met, calling the truck");
-    run(pb, pb->cmd_start);
+    run(pb, pb->cmd_connect);
     pb->called = 1;
     pb->call_s = 0.0;
     pb->own = 1;
@@ -246,6 +273,7 @@ void sl_pushback_update(sl_pushback *pb, double dt, const sl_pb_inputs *in)
     }
     if (in->arrived && !pb->active && !pb->called) {
         /* Next flight. */
+        pb->requested = 1;
         pb->planned = 0;
         pb->released = 0;
         pb->failed = 0;
@@ -265,11 +293,20 @@ void sl_pushback_update(sl_pushback *pb, double dt, const sl_pb_inputs *in)
             pb->own = pb->called;
             pb->released = 0;
             pb->failed = 0;
+            pb->planned = 0;
+            pb->planner_opened = 0;
             pb->disco_in = 0.0;
         }
         pb->called = 0;
         pb->hold_arrival = 1;
         now = running_status(pb, in);
+        if (now == SL_PB_WAITING_ROUTE && in->open_planner && in->enabled
+            && !pb->planner_opened) {
+            /* Once only: the pilot may close it and use Plan pushback. */
+            pb->planner_opened = 1;
+            SL_INFO("pushback: opening the planner (option)");
+            run(pb, pb->cmd_start);
+        }
         if (now == SL_PB_DISCONNECTING && pb->own && in->enabled) {
             /* BP ignores it until it waits for "OK to disconnect". */
             pb->disco_in -= dt;
@@ -279,6 +316,8 @@ void sl_pushback_update(sl_pushback *pb, double dt, const sl_pb_inputs *in)
             }
         }
     } else if (!in->enabled) {
+        /* Switched on again: called as usual. */
+        pb->requested = 1;
         pb->planned = 0;
         pb->called = 0;
         pb->active = 0;
@@ -294,6 +333,27 @@ void sl_pushback_update(sl_pushback *pb, double dt, const sl_pb_inputs *in)
     report(pb, before, now);
 }
 
+const char *sl_pushback_request(sl_pushback *pb, int enabled)
+{
+    if (!pb->available || !enabled) {
+        return "pushback_unavailable";
+    }
+    if (pb->active || pb->called
+        || (pb->requested && !pb->released && !pb->failed)) {
+        return "invalid_state";
+    }
+    pb->requested = 1;
+    pb->cancelled = 0;
+    pb->released = 0;
+    pb->failed = 0;
+    pb->clear_side = 0;
+    /* Until the next update, which may call the truck. */
+    pb->status = SL_PB_WAITING;
+    emit(pb, SL_LOG_INFO, "PUSHBACK_REQUESTED",
+         "Pushback requested: the truck comes when ready for departure");
+    return NULL;
+}
+
 const char *sl_pushback_plan(sl_pushback *pb, int enabled, int on_ground)
 {
     if (!pb->available || !enabled) {
@@ -302,22 +362,17 @@ const char *sl_pushback_plan(sl_pushback *pb, int enabled, int on_ground)
     if (!on_ground) {
         return "not_on_ground";
     }
-    if (pb->active || pb->called) {
+    if (pb->status != SL_PB_WAITING_ROUTE) {
+        /* BP refuses its planner while a pushback runs, except in the
+         * late plan; before the truck is called a route could not be
+         * changed any more once the truck is there. */
         return "invalid_state";
     }
-    run(pb, pb->cmd_planner);
-    pb->planned = 1;
-    pb->cancelled = 0;
-    pb->released = 0;
-    pb->failed = 0;
-    pb->clear_side = 0;
-    if (pb->status < SL_PB_DRIVING_UP || pb->status == SL_PB_RELEASED
-        || pb->status == SL_PB_FAILED) {
-        /* Until the next update. */
-        pb->status = pb->missing != 0 ? SL_PB_WAITING : SL_PB_NOT_PLANNED;
-    }
-    emit(pb, SL_LOG_INFO, "PUSHBACK_PLANNED",
-         "Pushback planned: draw the route in the Better Pushback planner");
+    /* In the late plan BetterPushback/start opens the planner;
+     * BetterPushback/start_planner is refused then. */
+    run(pb, pb->cmd_start);
+    emit(pb, SL_LOG_INFO, "PUSHBACK_PLANNER",
+         "Draw the route in the Better Pushback planner, then close it");
     return NULL;
 }
 
@@ -333,11 +388,13 @@ const char *sl_pushback_cancel(sl_pushback *pb, int enabled)
         pb->cancelled = 1;
         if (!pb->active) {
             pb->called = 0;
-            pb->planned = 0;
+            pb->requested = 0;
+            pb->cancelled = 0;
         }
-    } else if (pb->planned) {
-        pb->planned = 0;
-        pb->status = SL_PB_NOT_PLANNED;
+    } else if (pb->requested && !pb->released && !pb->failed) {
+        /* No truck for this flight (e.g. power out); Request undoes it. */
+        pb->requested = 0;
+        pb->status = SL_PB_NOT_REQUESTED;
     } else {
         return "invalid_state";
     }

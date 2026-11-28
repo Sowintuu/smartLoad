@@ -3,6 +3,27 @@
 All notable changes. Versions follow semantic versioning; X.Y.ZbN are
 betas (stage branch, SkunkCrafts Updater channel Beta).
 
+## [Unreleased]
+
+### Plugin
+- Better Pushback: the route is drawn once the truck is connected, so it
+  can follow the ATC clearance (Better Pushback fixes the route as soon as
+  the truck is called). The truck is called automatically when ready, with
+  `BetterPushback/connect_first`, and waits with the nose wheel lifted
+  (new status `waiting_route`) until **Plan pushback** has opened the
+  planner and the route is drawn. **Cancel pushback** before the call: no
+  truck for this flight; new **Request pushback** (action `request`,
+  command `smartLoad/pushback_request`) calls it again. State field
+  `requested`, status `not_planned` replaced by `not_requested`, new
+  option `auto.pushback_planner` (open the planner by itself, default
+  off). Needs a Better Pushback with `connect_first` and
+  `bp/plan_complete`.
+
+### Control window
+- Pushback group: **Request pushback**, **Plan pushback** (only while the
+  truck waits for the route), **Cancel pushback**; new option "Departure:
+  open the pushback planner when the truck is connected".
+
 ## [0.2.0] – 2026-11-28
 
 First published release.

@@ -30,9 +30,10 @@ typedef struct sl_mock_ref {
  * openSAM (sl_sim_mock_add_opensam): dock / undock set
  * opensam/jetway/status to 2 / 1. X-Plane's sim/ground_ops/jetway only
  * counts.
- * Better Pushback (sl_sim_mock_add_better_pushback): start sets bp/started,
- * stop sets bp/op_complete (and ends it if not connected); the rest of the
- * pushback is scripted by setting the bp/ datarefs.
+ * Better Pushback (sl_sim_mock_add_better_pushback): start and
+ * connect_first set bp/started, stop sets bp/op_complete (and ends it if
+ * not connected); the rest of the pushback is scripted by setting the bp/
+ * datarefs (bp/plan_complete: route drawn in the late plan).
  */
 typedef struct sl_mock_cmd {
     char name[96];

@@ -167,9 +167,14 @@ class OptionsView(QWidget):
                  "1-2 min after boarding is complete and all passenger "
                  "doors are closed"),
                 ("pushback", "Departure: control Better Pushback",
-                 "Plan pushback in the Load tab; the truck is called once "
-                 "loading is complete, chocks and GPU are removed and the "
-                 "jetway retracts. The parking brake stays with the pilot"),
+                 "The truck is called once loading is complete, chocks and "
+                 "GPU are removed and the jetway retracts. It connects "
+                 "without a route; Plan pushback in the Load tab once "
+                 "cleared by ATC. The parking brake stays with the pilot"),
+                ("pushback_planner",
+                 "Departure: open the pushback planner when the truck is "
+                 "connected",
+                 "Otherwise press Plan pushback in the Load tab"),
                 ("arrival_chocks",
                  "Arrival: set chocks after engine shutdown", ""),
                 ("arrival_gpu", "Arrival: set GPU after engine shutdown",

@@ -183,8 +183,27 @@ static void test_ui_options(void)
     CHECK(sl_config_parse(&cfg, "{\"ui\": []}") == 0);
 }
 
+static void test_pushback_options(void)
+{
+    sl_config cfg;
+    sl_config other;
+    cJSON *json;
+
+    sl_config_defaults(&cfg);
+    CHECK(cfg.ground.pushback == 1 && cfg.ground.pushback_planner == 0);
+    CHECK(sl_config_parse(&cfg, "{\"auto\": {\"pushback_planner\": true}}")
+          == 0);
+    CHECK(cfg.ground.pushback_planner == 1);
+    json = sl_config_options_json(&cfg);
+    sl_config_defaults(&other);
+    CHECK(sl_config_apply(&other, json) == 0);
+    CHECK(other.ground.pushback_planner == 1);
+    cJSON_Delete(json);
+}
+
 void test_config(void)
 {
+    test_pushback_options();
     test_ui_options();
     test_loading_options();
     test_defaults();

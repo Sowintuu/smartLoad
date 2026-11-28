@@ -46,6 +46,10 @@ protocol, milestones and open points).
   `pushback`, only BP's commands/datarefs; smartLoad never moves the
   parking brake for the pushback (released only on the chocks at flight
   start / after loading). Unit/e2e tests; sim check open (TESTPLAN part 9).
+  2026-11-28: late plan – truck called automatically with
+  `connect_first`, route drawn once connected (status `waiting_route`,
+  **Request**/**Plan**/**Cancel pushback**, option `pushback_planner`);
+  sim check open (TESTPLAN 9.16–9.20).
 - M7 jetways (SPEC 8.7, 2026-11-22, merged to `main` 2026-11-27): X-Plane 12
   jetways (`sim/ground_ops/jetway`, toggle, no status) and openSAM
   (commands + `opensam/jetway/status`); original Stairport SAM has no

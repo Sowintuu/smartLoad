@@ -602,6 +602,7 @@ static cJSON *pushback_json(const sl_app *app)
     cJSON_AddBoolToObject(o, "available", pb->available);
     cJSON_AddBoolToObject(o, "enabled", app->cfg.ground.pushback);
     cJSON_AddStringToObject(o, "status", sl_pb_status_name(pb->status));
+    cJSON_AddBoolToObject(o, "requested", pb->requested);
     cJSON_AddBoolToObject(o, "planned", pb->planned);
     for (i = 0; i < SL_PB_WAIT_COUNT; i++) {
         if (pb->status == SL_PB_WAITING && (pb->missing & (1u << i))) {
@@ -1585,18 +1586,22 @@ static void handle_command(sl_app *app, int client_id, const cJSON *req_id,
     } else if (strcmp(type, "pushback") == 0) {
         const cJSON *action = cJSON_GetObjectItemCaseSensitive(payload,
                                                                "action");
-        if (!cJSON_IsString(action)
-            || (strcmp(action->valuestring, "plan") != 0
-                && strcmp(action->valuestring, "cancel") != 0)) {
+        const char *name = cJSON_IsString(action) ? action->valuestring
+                                                  : "";
+        int on = app->cfg.ground.pushback;
+
+        if (strcmp(name, "request") == 0) {
+            err = sl_pushback_request(&app->pushback, on);
+        } else if (strcmp(name, "plan") == 0) {
+            err = sl_pushback_plan(&app->pushback, on, app->phase.on_ground);
+        } else if (strcmp(name, "cancel") == 0) {
+            err = sl_pushback_cancel(&app->pushback, on);
+        } else {
             send_error(app, client_id, req_id, "bad_value",
-                       "'action' must be \"plan\" or \"cancel\"");
+                       "'action' must be \"request\", \"plan\" or "
+                       "\"cancel\"");
             return;
         }
-        err = strcmp(action->valuestring, "plan") == 0
-                  ? sl_pushback_plan(&app->pushback, app->cfg.ground.pushback,
-                                     app->phase.on_ground)
-                  : sl_pushback_cancel(&app->pushback,
-                                       app->cfg.ground.pushback);
     } else if (strcmp(type, "set_time_factor") == 0) {
         const cJSON *f = cJSON_GetObjectItemCaseSensitive(payload, "factor");
         int v = cJSON_IsNumber(f) ? f->valueint : -1;
@@ -2112,6 +2117,7 @@ static void update_pushback(sl_app *app, double dt)
 
     memset(&in, 0, sizeof(in));
     in.enabled = app->cfg.ground.pushback;
+    in.open_planner = app->cfg.ground.pushback_planner;
     in.missing = pushback_missing(app);
     in.parking_brake = app->phase.parking_brake;
     in.on_ground = app->phase.on_ground;
@@ -2242,7 +2248,8 @@ static const struct {
     {"smartLoad/gpu_toggle", "Connect / disconnect GPU"},
     {"smartLoad/jetway_toggle", "Dock / undock jetway"},
     {"smartLoad/ready_for_departure", "Ready for departure"},
-    {"smartLoad/pushback_plan", "Plan pushback (Better Pushback)"},
+    {"smartLoad/pushback_request", "Request pushback (Better Pushback)"},
+    {"smartLoad/pushback_plan", "Plan pushback route (Better Pushback)"},
     {"smartLoad/pushback_cancel", "Cancel pushback"},
 };
 
@@ -2294,6 +2301,10 @@ void sl_app_run_command(sl_app *app, sl_command cmd)
             break;
         case SL_CMD_READY:
             err = ready_for_departure(app);
+            break;
+        case SL_CMD_PUSHBACK_REQUEST:
+            err = sl_pushback_request(&app->pushback,
+                                      app->cfg.ground.pushback);
             break;
         case SL_CMD_PUSHBACK_PLAN:
             err = sl_pushback_plan(&app->pushback, app->cfg.ground.pushback,

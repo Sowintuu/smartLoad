@@ -242,22 +242,38 @@ class LoadView(QWidget):
         self.pushback_dot = make_dot()
         self.pushback_label = QLabel(display.pushback_text({}))
         self.pushback_label.setWordWrap(True)
+        pushback_box.setToolTip(
+            "The truck comes by itself once loading is complete, chocks and "
+            "GPU are removed and the jetway retracts. It connects without a "
+            "route and waits; draw the route once cleared by ATC, then "
+            "release the parking brake to push")
+        self.pushback_request_button = QPushButton("Request pushback")
+        self.pushback_request_button.setToolTip(
+            "Call the truck again for this departure (after Cancel "
+            "pushback or a failure)")
+        self.pushback_request_button.clicked.connect(
+            lambda: self._command("pushback", {"action": "request"},
+                                  "Request pushback"))
         self.pushback_plan_button = QPushButton("Plan pushback")
         self.pushback_plan_button.setToolTip(
-            "Opens the Better Pushback planner in X-Plane. The truck comes "
-            "once loading is complete, chocks and GPU are removed and the "
-            "jetway retracts; release the parking brake to push")
+            "Opens the Better Pushback planner in X-Plane while the "
+            "connected truck waits for the route; draw it and close the "
+            "planner")
         self.pushback_plan_button.clicked.connect(
             lambda: self._command("pushback", {"action": "plan"},
                                   "Plan pushback"))
         self.pushback_cancel_button = QPushButton("Cancel pushback")
+        self.pushback_cancel_button.setToolTip(
+            "Before the truck is called: no truck for this flight. "
+            "Afterwards: the truck leaves or stops and disconnects")
         self.pushback_cancel_button.clicked.connect(
             lambda: self._command("pushback", {"action": "cancel"},
                                   "Cancel pushback"))
         grid.addWidget(self.pushback_dot, 0, 0)
-        grid.addWidget(self.pushback_label, 0, 1, 1, 2)
-        grid.addWidget(self.pushback_plan_button, 1, 1)
-        grid.addWidget(self.pushback_cancel_button, 1, 2)
+        grid.addWidget(self.pushback_label, 0, 1, 1, 3)
+        grid.addWidget(self.pushback_request_button, 1, 1)
+        grid.addWidget(self.pushback_plan_button, 1, 2)
+        grid.addWidget(self.pushback_cancel_button, 1, 3)
         grid.setColumnStretch(1, 1)
         layout.addWidget(pushback_box)
 
@@ -552,21 +568,18 @@ class LoadView(QWidget):
         pushback = state.get("pushback") or {}
         status = display.pushback_status(pushback)
         usable = connected and status not in ("unavailable", "off")
-        for widget in (self.pushback_dot, self.pushback_plan_button,
+        for widget in (self.pushback_dot, self.pushback_request_button,
+                       self.pushback_plan_button,
                        self.pushback_cancel_button):
             widget.setVisible(usable)
         self.pushback_label.setText(display.pushback_text(pushback))
         if not usable:
             return
         set_dot(self.pushback_dot, display.pushback_dot(pushback))
-        self.pushback_plan_button.setEnabled(
-            status in ("not_planned", "waiting", "released", "failed"))
-        self.pushback_plan_button.setText(
-            "Plan pushback again" if pushback.get("planned")
-            else "Plan pushback")
-        self.pushback_cancel_button.setEnabled(
-            bool(pushback.get("planned")) or status not in (
-                "not_planned", "released", "failed"))
+        idle = status in ("not_requested", "released", "failed")
+        self.pushback_request_button.setEnabled(idle)
+        self.pushback_plan_button.setEnabled(status == "waiting_route")
+        self.pushback_cancel_button.setEnabled(not idle)
 
     def _toggle_ground(self, kind):
         on = bool((self.state.get("ground") or {}).get(kind))

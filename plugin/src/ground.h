@@ -28,6 +28,7 @@ typedef struct sl_ground_options {
     int arrival_jetway;    /* jetway docks after engine shutdown */
     int departure_jetway;  /* jetway retracts once boarded, doors closed */
     int pushback;          /* control Better Pushback (8.8) */
+    int pushback_planner;  /* open the BP planner once connected */
 } sl_ground_options;
 
 typedef enum sl_ground_kind {

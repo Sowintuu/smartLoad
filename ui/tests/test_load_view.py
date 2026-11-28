@@ -328,6 +328,7 @@ def test_pushback(qapp, devhost, tmp_settings):
     options = window.options_view
     assert wait_until(lambda: options.plugin_options_editable())
     assert options.auto_checks["pushback"].isChecked()
+    assert not options.auto_checks["pushback_planner"].isChecked()
     # Without Better Pushback only the text.
     assert wait_until(lambda: view.state.get("pushback") is not None)
     assert view.pushback_label.text() == "Better Pushback not available"
@@ -336,20 +337,21 @@ def test_pushback(qapp, devhost, tmp_settings):
     def status():
         return (view.state.get("pushback") or {}).get("status")
 
+    # Requested by default: waits; no planning before the truck is there.
     devhost.command("bp add")
-    assert wait_until(lambda: status() == "not_planned", timeout=8.0)
+    assert wait_until(lambda: status() == "waiting", timeout=8.0)
     assert not view.pushback_plan_button.isHidden()
-    assert view.pushback_label.text() == "Not connected – not planned"
-    assert not view.pushback_cancel_button.isEnabled()
-
-    # Planned and cancelled again, then planned.
-    view.pushback_plan_button.click()
-    assert wait_until(lambda: status() == "waiting")
     assert view.pushback_label.text().startswith("Waiting for: loading")
-    assert view.pushback_plan_button.text() == "Plan pushback again"
+    assert not view.pushback_plan_button.isEnabled()
+    assert not view.pushback_request_button.isEnabled()
+    assert view.pushback_cancel_button.isEnabled()
+
+    # Cancelled (no truck for this flight), then requested again.
     view.pushback_cancel_button.click()
-    assert wait_until(lambda: status() == "not_planned")
-    view.pushback_plan_button.click()
+    assert wait_until(lambda: status() == "not_requested")
+    assert view.pushback_request_button.isEnabled()
+    assert not view.pushback_cancel_button.isEnabled()
+    view.pushback_request_button.click()
     assert wait_until(lambda: status() == "waiting")
 
     # Loaded, EXT PWR off, parking brake set: the truck is called.
@@ -371,7 +373,16 @@ def test_pushback(qapp, devhost, tmp_settings):
     devhost.command("bp connect")
     assert wait_until(lambda: status() == "connecting")
     devhost.command("bp lift")
+    assert wait_until(lambda: status() == "waiting_route")
+    assert view.pushback_label.text() == (
+        "Connected – Plan pushback once cleared by ATC")
+    assert view.pushback_plan_button.isEnabled()
+    view.pushback_plan_button.click()
+    assert wait_until(lambda: "Draw the route in the Better Pushback"
+                      in window.log_view.toPlainText())
+    devhost.command("bp route")
     assert wait_until(lambda: status() == "connected")
+    assert not view.pushback_plan_button.isEnabled()
     assert view.pushback_dot.property("dot") == "set"
     devhost.command("brake 0")
     devhost.command("gs 1")

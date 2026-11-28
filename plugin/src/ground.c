@@ -49,6 +49,7 @@ void sl_ground_default_options(sl_ground_options *opt)
     opt->arrival_jetway = 1;
     opt->departure_jetway = 1;
     opt->pushback = 1;
+    opt->pushback_planner = 0;
 }
 
 void sl_ground_init(sl_ground *g, const sl_ground_options *opt,

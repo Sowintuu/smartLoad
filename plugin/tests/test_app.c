@@ -1402,7 +1402,7 @@ static void test_pushback_flow(void)
     sl_sim_mock_add_better_pushback(&mock);
     tick(app, &mock, SL_BP_DETECT_S + 0.5);
     msg = get_state(&c, app);
-    CHECK(strcmp(pb_str(msg, "status"), "not_planned") == 0);
+    CHECK(strcmp(pb_str(msg, "status"), "waiting") == 0);
     CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(
         cJSON_GetObjectItemCaseSensitive(payload(msg), "pushback"),
         "available")));
@@ -1412,14 +1412,29 @@ static void test_pushback_flow(void)
                                 "\"payload\":{\"action\":\"start\"}}\n"),
                         "bad_value"));
 
-    /* Planned during preparation: waits for everything. */
+    /* Requested by default, waits for everything; no planning before the
+     * truck is connected, Request only after Cancel. */
+    CHECK(error_code_is(request(&c, app,
+                                "{\"type\":\"pushback\",\"id\":3,"
+                                "\"payload\":{\"action\":\"plan\"}}\n"),
+                        "invalid_state"));
+    CHECK(error_code_is(request(&c, app,
+                                "{\"type\":\"pushback\",\"id\":3,"
+                                "\"payload\":{\"action\":\"request\"}}"
+                                "\n"),
+                        "invalid_state"));
     CHECK(is_ack(request(&c, app,
                          "{\"type\":\"pushback\",\"id\":3,"
-                         "\"payload\":{\"action\":\"plan\"}}\n")));
-    CHECK(sl_sim_mock_command_count(&mock, "BetterPushback/start_planner")
-          == 1);
+                         "\"payload\":{\"action\":\"cancel\"}}\n")));
+    CHECK(strcmp(pb_status(&c, app), "not_requested") == 0);
+    CHECK(is_ack(request(&c, app,
+                         "{\"type\":\"pushback\",\"id\":3,"
+                         "\"payload\":{\"action\":\"request\"}}\n")));
     tick(app, &mock, 0.5);
     msg = get_state(&c, app);
+    CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(
+        cJSON_GetObjectItemCaseSensitive(payload(msg), "pushback"),
+        "requested")));
     CHECK(strcmp(pb_str(msg, "status"), "waiting") == 0);
     CHECK(pb_waits_for(msg, "loading") && pb_waits_for(msg, "chocks")
           && pb_waits_for(msg, "gpu") && pb_waits_for(msg, "jetway")
@@ -1450,10 +1465,13 @@ static void test_pushback_flow(void)
     tick(app, &mock, 0.5);
     sl_sim_mock_set(&mock, GPU_REF, 0, 0.0f);
     tick(app, &mock, 0.5);
-    CHECK(sl_sim_mock_command_count(&mock, "BetterPushback/start") == 0);
+    CHECK(sl_sim_mock_command_count(&mock, "BetterPushback/connect_first")
+          == 0);
     sl_sim_mock_set(&mock, BRAKE_REF, 0, 1.0f);
     tick(app, &mock, 1.0);
-    CHECK(sl_sim_mock_command_count(&mock, "BetterPushback/start") == 1);
+    CHECK(sl_sim_mock_command_count(&mock, "BetterPushback/connect_first")
+          == 1);
+    CHECK(sl_sim_mock_command_count(&mock, "BetterPushback/start") == 0);
     CHECK(strcmp(pb_status(&c, app), "driving_up") == 0);
 
     /* No chocks while the truck is there. */
@@ -1466,7 +1484,19 @@ static void test_pushback_flow(void)
     sl_sim_mock_set(&mock, "bp/connected", 0, 1.0f);
     sl_sim_mock_set(&mock, "bp/anim/lift", 0, 1.0f);
     tick(app, &mock, 5.0);
-    CHECK(strcmp(pb_status(&c, app), "connected") == 0);
+    CHECK(strcmp(pb_status(&c, app), "waiting_route") == 0);
+    CHECK(sl_sim_mock_command_count(&mock, "BetterPushback/start") == 0);
+    /* Cleared by ATC: the planner opens (smartLoad/pushback_plan). */
+    sl_app_run_command(app, SL_CMD_PUSHBACK_PLAN);
+    CHECK(sl_sim_mock_command_count(&mock, "BetterPushback/start") == 1);
+    sl_sim_mock_set(&mock, "bp/plan_complete", 0, 1.0f);
+    tick(app, &mock, 0.5);
+    msg = get_state(&c, app);
+    CHECK(strcmp(pb_str(msg, "status"), "connected") == 0);
+    CHECK(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(
+        cJSON_GetObjectItemCaseSensitive(payload(msg), "pushback"),
+        "planned")));
+    cJSON_Delete(msg);
     CHECK(sl_sim_mock_get(&mock, BRAKE_REF, 0) == 1.0f);
     sl_sim_mock_set(&mock, BRAKE_REF, 0, 0.0f);
     sl_sim_mock_set(&mock, "sim/flightmodel/position/groundspeed", 0, 1.0f);
@@ -1498,6 +1528,7 @@ static void test_pushback_flow(void)
     cJSON_Delete(msg);
     sl_sim_mock_set(&mock, "bp/started", 0, 0.0f);
     sl_sim_mock_set(&mock, "bp/op_complete", 0, 0.0f);
+    sl_sim_mock_set(&mock, "bp/plan_complete", 0, 0.0f);
     sl_sim_mock_set(&mock, "bp/anim/clear_signal", 0, 0.0f);
 
     /* Engines and beacon off after the pushback: no arrival until the
@@ -1514,7 +1545,7 @@ static void test_pushback_flow(void)
         sl_app_status(app, &st);
     }
     CHECK(st.state != SL_STATE_DEPARTED); /* arrived (instant: unloaded) */
-    CHECK(strcmp(pb_status(&c, app), "not_planned") == 0);
+    CHECK(strcmp(pb_status(&c, app), "waiting") == 0);
 
     /* Option off: status "off", requests refused; command names. */
     CHECK(is_ack(request(&c, app,
@@ -1526,6 +1557,8 @@ static void test_pushback_flow(void)
                                 "{\"type\":\"pushback\",\"id\":9,"
                                 "\"payload\":{\"action\":\"plan\"}}\n"),
                         "pushback_unavailable"));
+    CHECK(strcmp(sl_command_name(SL_CMD_PUSHBACK_REQUEST),
+                 "smartLoad/pushback_request") == 0);
     CHECK(strcmp(sl_command_name(SL_CMD_PUSHBACK_PLAN),
                  "smartLoad/pushback_plan") == 0);
     CHECK(strcmp(sl_command_name(SL_CMD_PUSHBACK_CANCEL),

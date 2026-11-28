@@ -327,13 +327,15 @@ static void mock_command_once(void *ctx, sl_simcmd cmd)
         sl_sim_mock_set(mock, "opensam/jetway/status", 0, 2.0f);
     } else if (strcmp(c->name, "openSAM/undock_jwy") == 0) {
         sl_sim_mock_set(mock, "opensam/jetway/status", 0, 1.0f);
-    } else if (strcmp(c->name, "BetterPushback/start") == 0) {
+    } else if (strcmp(c->name, "BetterPushback/start") == 0
+               || strcmp(c->name, "BetterPushback/connect_first") == 0) {
         sl_sim_mock_set(mock, "bp/started", 0, 1.0f);
     } else if (strcmp(c->name, "BetterPushback/stop") == 0) {
         sl_sim_mock_set(mock, "bp/op_complete", 0, 1.0f);
         if (sl_sim_mock_get(mock, "bp/connected", 0) == 0.0f) {
             sl_sim_mock_set(mock, "bp/started", 0, 0.0f);
             sl_sim_mock_set(mock, "bp/op_complete", 0, 0.0f);
+            sl_sim_mock_set(mock, "bp/plan_complete", 0, 0.0f);
         }
     } else if (strcmp(c->name, "AirbusFBW/SetWeightAndCG") == 0) {
         toliss_set_weight(mock);
@@ -389,10 +391,11 @@ void sl_sim_mock_add_better_pushback(sl_sim_mock *mock)
 {
     static const char *const cmds[] = {
         "BetterPushback/start", "BetterPushback/stop",
-        "BetterPushback/start_planner", "BetterPushback/disconnect"};
+        "BetterPushback/start_planner", "BetterPushback/disconnect",
+        "BetterPushback/connect_first"};
     static const char *const refs[] = {
-        "bp/started", "bp/connected", "bp/op_complete", "bp/anim/lift",
-        "bp/anim/clear_signal"};
+        "bp/started", "bp/connected", "bp/op_complete", "bp/plan_complete",
+        "bp/anim/lift", "bp/anim/clear_signal"};
     size_t i;
 
     sl_sim_mock_set_plugin(mock, "skiselkov.BetterPushback", 1);

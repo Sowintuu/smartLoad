@@ -169,11 +169,13 @@ def jetway_text(ground):
 PUSHBACK_TEXT = {
     "unavailable": "Better Pushback not available",
     "off": "Better Pushback control off (Options)",
-    "not_planned": "Not connected – not planned",
+    "not_requested": "No pushback for this flight – Request pushback to "
+                     "call the truck",
     "waiting": "Waiting",
     "driving_up": "Truck driving up",
     "waiting_brake": "Truck waiting for the parking brake",
     "connecting": "Connecting",
+    "waiting_route": "Connected – Plan pushback once cleared by ATC",
     "connected": "Connected – release the parking brake to start the "
                  "pushback",
     "pushing": "Pushback in progress",
@@ -192,7 +194,7 @@ PUSHBACK_WAIT_TEXT = {
 }
 
 PUSHBACK_GREEN = ("connected", "released")
-PUSHBACK_GREY = ("unavailable", "off", "not_planned")
+PUSHBACK_GREY = ("unavailable", "off", "not_requested")
 
 
 def pushback_status(pushback):

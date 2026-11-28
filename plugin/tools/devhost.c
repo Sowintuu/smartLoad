@@ -65,6 +65,7 @@ static void print_help(void)
           "  jwstatus <n>  openSAM jetway status: -1 moving, 0 none, 1, 2\n"
           "  bp <step>     Better Pushback: add (then found within 5 s),\n"
           "                start (started by hand in BP), connect, lift,\n"
+          "                route (route drawn in the late plan),\n"
           "                done (route finished), away (disconnected),\n"
           "                pin (driver shows the pin), gone (drove away),\n"
           "                off (plugin disabled)\n"
@@ -89,8 +90,9 @@ static void print_status(const sl_sim_mock *m)
             " paused %d, fuel %.0f/%.0f/%.0f kg, payload %.0f kg,"
             " ext pwr %.0f, gpu volts %.0f, chocks %.0f,"
             " jetway toggles %d, opensam status %.0f,"
-            " bp started %.0f connected %.0f lift %.1f complete %.0f"
-            " pin %.0f (calls %d, disconnects %d)\n",
+            " bp started %.0f connected %.0f lift %.1f route %.0f"
+            " complete %.0f pin %.0f (calls %d, planner %d,"
+            " disconnects %d)\n",
             sl_sim_mock_get(m, "sim/flightmodel/failures/onground_any", 0),
             sl_sim_mock_get(m, "sim/flightmodel/position/groundspeed", 0)
                 / 0.514444,
@@ -112,8 +114,10 @@ static void print_status(const sl_sim_mock *m)
             sl_sim_mock_get(m, "bp/started", 0),
             sl_sim_mock_get(m, "bp/connected", 0),
             sl_sim_mock_get(m, "bp/anim/lift", 0),
+            sl_sim_mock_get(m, "bp/plan_complete", 0),
             sl_sim_mock_get(m, "bp/op_complete", 0),
             sl_sim_mock_get(m, "bp/anim/clear_signal", 0),
+            sl_sim_mock_command_count(m, "BetterPushback/connect_first"),
             sl_sim_mock_command_count(m, "BetterPushback/start"),
             sl_sim_mock_command_count(m, "BetterPushback/disconnect"));
 }
@@ -132,6 +136,8 @@ static int run_bp(sl_sim_mock *mock, const char *step)
         sl_sim_mock_set(mock, "bp/anim/lift", 0, 0.0f);
     } else if (strcmp(step, "lift") == 0) {
         sl_sim_mock_set(mock, "bp/anim/lift", 0, 1.0f);
+    } else if (strcmp(step, "route") == 0) {
+        sl_sim_mock_set(mock, "bp/plan_complete", 0, 1.0f);
     } else if (strcmp(step, "done") == 0) {
         sl_sim_mock_set(mock, "bp/op_complete", 0, 1.0f);
     } else if (strcmp(step, "away") == 0) {
@@ -142,6 +148,7 @@ static int run_bp(sl_sim_mock *mock, const char *step)
         sl_sim_mock_set(mock, "bp/started", 0, 0.0f);
         sl_sim_mock_set(mock, "bp/connected", 0, 0.0f);
         sl_sim_mock_set(mock, "bp/op_complete", 0, 0.0f);
+        sl_sim_mock_set(mock, "bp/plan_complete", 0, 0.0f);
         sl_sim_mock_set(mock, "bp/anim/clear_signal", 0, 0.0f);
     } else {
         return -1;

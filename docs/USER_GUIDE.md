@@ -143,30 +143,34 @@ If the Better Pushback plugin is installed, smartLoad calls the pushback
 truck for you. Without it the **Pushback** group on the Load tab only says
 "Better Pushback not available".
 
-1. Press **Plan pushback** at any time before departure (e.g. during
-   boarding). Better Pushback's planner opens in X-Plane: draw your route
-   and close the planner. (Better Pushback does not tell smartLoad whether a
-   route was drawn; without one it opens the planner again when the truck
-   comes.)
-2. The truck is called when loading is complete, chocks and GPU are
-   removed, the jetway has started to retract (if there is one), the
+1. The truck is called by itself when loading is complete, chocks and GPU
+   are removed, the jetway has started to retract (if there is one), the
    aircraft is stopped and the parking brake is set. The group shows what
    it is still waiting for.
-3. The truck drives up and connects at once ("Connected – release the
-   parking brake to start the pushback").
-4. **You release the parking brake** to start the pushback. smartLoad never
-   moves the parking brake for the pushback.
+2. The truck drives up and connects without a route, then waits with the
+   nose wheel lifted: "Connected – Plan pushback once cleared by ATC".
+3. Once ATC has given you the pushback clearance, press **Plan pushback**.
+   Better Pushback's planner opens in X-Plane: draw the route as cleared
+   and close the planner. Closed without a route, you can open it again.
+   (Option "Departure: open the pushback planner when the truck is
+   connected" opens it for you.) The route cannot be drawn earlier: Better
+   Pushback fixes it as soon as the truck is called.
+4. "Connected – release the parking brake to start the pushback": **you
+   release the parking brake**. smartLoad never moves the parking brake
+   for the pushback; released before the route is set, nothing happens.
 5. At the end of the route set the parking brake. smartLoad then gives
    Better Pushback the "OK to disconnect" itself, and the status shows
    "Released – pin shown on the left/right" when the driver shows the pin.
 
-**Cancel pushback** stops it (before the truck is called it only forgets
-the plan). A pushback started from Better Pushback's own menu is only
-shown. While the truck is there no chocks can be placed, and after a
+**Cancel pushback** before the truck is called means no truck for this
+flight (e.g. a power-out stand); **Request pushback** calls it again. Once
+called, **Cancel pushback** sends the truck away (connected: it
+disconnects first). A pushback started from Better Pushback's own menu is
+only shown. While the truck is there no chocks can be placed, and after a
 pushback the arrival rule waits until the engines have run. Switch the
 control off in Options → Ground services ("Departure: control Better
-Pushback"). Commands: `smartLoad/pushback_plan`,
-`smartLoad/pushback_cancel`.
+Pushback"). Commands: `smartLoad/pushback_request`,
+`smartLoad/pushback_plan`, `smartLoad/pushback_cancel`.
 
 ## The window
 

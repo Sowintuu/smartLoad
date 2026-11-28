@@ -135,6 +135,7 @@ static int apply_auto(sl_config *cfg, const cJSON *obj)
     bad += get_bool(obj, "arrival_jetway", &g->arrival_jetway);
     bad += get_bool(obj, "departure_jetway", &g->departure_jetway);
     bad += get_bool(obj, "pushback", &g->pushback);
+    bad += get_bool(obj, "pushback_planner", &g->pushback_planner);
     return bad;
 }
 
@@ -276,6 +277,7 @@ cJSON *sl_config_options_json(const sl_config *cfg)
     cJSON_AddBoolToObject(autos, "arrival_jetway", g->arrival_jetway);
     cJSON_AddBoolToObject(autos, "departure_jetway", g->departure_jetway);
     cJSON_AddBoolToObject(autos, "pushback", g->pushback);
+    cJSON_AddBoolToObject(autos, "pushback_planner", g->pushback_planner);
     return root;
 }
 

@@ -288,8 +288,9 @@ X-Plane commands (bindable to keys/joystick buttons):
 | `smartLoad/chocks_toggle` | Place/remove chocks |
 | `smartLoad/gpu_toggle` | Connect/disconnect GPU |
 | `smartLoad/jetway_toggle` | Dock/undock the jetway (8.7) |
-| `smartLoad/pushback_plan` | Open the Better Pushback planner, mark the pushback planned (8.8) |
-| `smartLoad/pushback_cancel` | Cancel the planned / running pushback (8.8) |
+| `smartLoad/pushback_request` | Request the pushback again after a cancel or failure (8.8) |
+| `smartLoad/pushback_plan` | Open the Better Pushback planner while the connected truck waits for the route (8.8) |
+| `smartLoad/pushback_cancel` | No pushback for this flight / cancel the running pushback (8.8) |
 | `smartLoad/ready_for_departure` | Enable the departure rules before loading is complete |
 
 ### 5.5 Plugin datarefs (published by smartLoad)
@@ -831,7 +832,10 @@ command `smartLoad/jetway_toggle`, request `ground {jetway: bool}` (error
 ### 8.8 Pushback with Better Pushback (O-15)
 
 Spec 2026-11-24 (branch `feature/better-pushback`, based on
-`feature/jetways`), decisions of the user in 8.8.9.
+`feature/jetways`), decisions of the user in 8.8.9. Changed 2026-11-28
+(decisions Q8–Q11): the truck is called automatically and connects without
+a route (BP's late plan); the route is drawn once the truck is connected,
+so it follows the ATC clearance.
 
 smartLoad controls Better Pushback (BP, plugin by Saso Kiselkov,
 signature `skiselkov.BetterPushback`) through its X-Plane commands and
@@ -843,14 +847,15 @@ it is **to verify in the sim** (TESTPLAN).
 
 | Name | Kind | Meaning |
 |---|---|---|
-| `BetterPushback/start_planner` | command | Open the BP planner (camera view; the pilot draws the route with the mouse in the sim and closes the planner). When opened, BP loads the route last used at this position. |
-| `BetterPushback/start` | command | Start the operation: the tug is created and drives up. Without a planned route BP opens the planner itself and starts once it is closed with a route. Refused (spoken message only) if the aircraft is not compatible, not stopped on the ground, gear not down, or engines running. |
+| `BetterPushback/start_planner` | command | Open the BP planner (camera view; the pilot draws the route with the mouse in the sim and closes the planner). When opened, BP loads the route last used at this position. **Refused while a pushback runs** ("Can't start planner: pushback already in progress"), also in the late plan. Not used since 2026-11-28. |
+| `BetterPushback/start` | command | Start the operation: the tug is created and drives up. Without a planned route BP opens the planner itself and starts once it is closed with a route. Refused (spoken message only) if the aircraft is not compatible, not stopped on the ground, gear not down, or engines running. **In the late plan** (truck called with `connect_first`, no route yet) it opens the planner instead; with a route it does nothing. |
 | `BetterPushback/stop` | command | Stop: before connecting the tug disappears; while pushing the aircraft is stopped and BP continues with disconnecting. |
 | `BetterPushback/disconnect` | command | "OK to disconnect": BP waits for it after the pushback (it otherwise shows its own Disconnect/Reconnect buttons, unless BP's option "disconnect when done" is set). Ignored by BP in every other step. |
-| `BetterPushback/connect_first` | command | Connect without a route, plan afterwards. Not used (decision Q5). |
+| `BetterPushback/connect_first` | command | "Late plan": start without a route. The tug drives up, connects as usual (parking brake) and then waits with the nose wheel lifted until a route exists **and** the planner is closed; the planner can be opened (with `start`) and closed without a route as often as needed. Once the route is fixed it cannot be changed (only `stop`). Same refusals as `start`. Used for every truck call (decision Q8). |
 | `bp/started` | int, r | 1 from `start` until the tug has driven away. |
 | `bp/connected` | int, r | 1 from the tug's final approach to the nose wheel until it has moved away after disconnecting. |
 | `bp/op_complete` | int | 1 when the route is finished or `stop` was given (BP writes it; smartLoad only reads). |
+| `bp/plan_complete` | int | 1 once the route of the late plan is fixed (route drawn, planner closed); 0 again when the operation ends. Stays 0 for a pushback started with `start`. |
 | `bp/anim/lift` | float, r | Tug lift animation 0…1 (lift up = 1). Only exists after BP has created its first tug. |
 | `bp/anim/clear_signal` | float, r | Driver shows the pin / hand signal: −1 left, 1 right, 0 none. Only exists after BP has created its first tug. |
 
@@ -867,8 +872,10 @@ route it holds the aircraft on the toe brakes and waits until the
 #### 8.8.2 Detection and option
 
 Better Pushback is *available* when the plugin with the signature
-`skiselkov.BetterPushback` is found and enabled, and the command
-`BetterPushback/start` and the dataref `bp/started` exist. smartLoad checks
+`skiselkov.BetterPushback` is found and enabled, and the commands
+`BetterPushback/start` and `BetterPushback/connect_first` and the datarefs
+`bp/started`, `bp/connected` and `bp/plan_complete` exist (the late plan
+needs the last two; BP versions without them count as not available). smartLoad checks
 this every 5 s (BP may be loaded or enabled after smartLoad). The `bp/anim/*`
 datarefs are looked up again until found. Otherwise the UI shows
 **"Better Pushback not available"** and nothing else of this section
@@ -884,12 +891,13 @@ steps and no buttons; BP works as without smartLoad.
 |---|---|---|
 | `unavailable` | Better Pushback not available | 8.8.2 |
 | `off` | Better Pushback control off | option off |
-| `not_planned` | Not connected – not planned | available, **Plan pushback** not pressed, `bp/started` = 0 |
-| `waiting` | Waiting for: loading, chocks, GPU, jetway, … | planned, `bp/started` = 0, a condition of 8.8.4 step 2 missing (list of the missing ones) |
+| `not_requested` | No pushback for this flight – Request pushback to call the truck | **Cancel pushback** pressed before the truck was called, or the last pushback was cancelled, `bp/started` = 0 |
+| `waiting` | Waiting for: loading, chocks, GPU, jetway, … | requested (default), `bp/started` = 0, a condition of 8.8.4 step 1 missing (list of the missing ones) |
 | `driving_up` | Truck driving up | `bp/started` = 1, `bp/connected` = 0, `bp/op_complete` = 0 |
 | `waiting_brake` | Truck waiting for parking brake | as `driving_up` and parking brake not set (inferred: BP does not say whether the tug has arrived) |
 | `connecting` | Connecting | `bp/connected` = 1, `bp/anim/lift` < 1, `bp/op_complete` = 0 |
-| `connected` | Connected – ready for pushback | `bp/connected` = 1, `bp/anim/lift` = 1, `bp/op_complete` = 0, parking brake set |
+| `waiting_route` | Connected – Plan pushback once cleared by ATC | called by smartLoad, `bp/connected` = 1, `bp/anim/lift` = 1, `bp/plan_complete` = 0, `bp/op_complete` = 0 (whatever the parking brake does: BP waits for the route) |
+| `connected` | Connected – release the parking brake to start the pushback | `bp/connected` = 1, `bp/anim/lift` = 1, `bp/op_complete` = 0, route fixed (`bp/plan_complete` = 1, or a pushback started in BP), parking brake set |
 | `pushing` | Pushback in progress | `bp/connected` = 1, `bp/anim/lift` = 1, `bp/op_complete` = 0, parking brake released |
 | `stopped` | Pushback finished – set parking brake | `bp/connected` = 1, `bp/op_complete` = 1, parking brake not set |
 | `disconnecting` | Disconnecting | `bp/connected` = 1, `bp/op_complete` = 1, parking brake set |
@@ -899,10 +907,10 @@ steps and no buttons; BP works as without smartLoad.
 
 **Not (or only indirectly) detectable:**
 
-- **Planning:** BP publishes neither whether the planner is open nor
-  whether a route exists. "Planned" therefore means "**Plan pushback** was
-  pressed". If no route was drawn, BP opens its planner itself when the
-  truck is called (8.8.1), so the flow still works.
+- **Planning:** BP does not publish whether the planner is open or a
+  route is drawn but not yet confirmed; only `bp/plan_complete` (route
+  fixed, late plan only). For a pushback started in BP the route is
+  assumed to exist.
 - **Truck at the nose / waiting for the parking brake:** not published;
   `waiting_brake` is inferred from smartLoad's own parking brake reading.
 - **Connecting vs. connected** uses the tug animation dataref
@@ -914,24 +922,39 @@ steps and no buttons; BP works as without smartLoad.
 
 #### 8.8.4 Sequence
 
-1. **Plan pushback** (button, command `smartLoad/pushback_plan`, any time
-   on the ground before the truck is called, e.g. during boarding):
-   sends `BetterPushback/start_planner`; smartLoad marks the pushback as
-   planned (`PUSHBACK_PLANNED`). Pressing it again opens the planner again.
-2. **Call the truck:** when planned and all of these are true, smartLoad
-   sends `BetterPushback/start` once (`PUSHBACK_DRIVING_UP`);
-   `waiting_for` codes in brackets:
+Changed 2026-11-28: before, **Plan pushback** opened the planner before
+the truck was called and BP fixed the route with the call, so a different
+ATC clearance needed a stop and a new truck. Now the route is drawn only
+when the truck is connected (BP's late plan, 8.8.1).
+
+1. **Call the truck** (automatic, decision Q9): the pushback is
+   *requested* by default on every flight. When requested and all of
+   these are true, smartLoad sends `BetterPushback/connect_first` once
+   (`PUSHBACK_DRIVING_UP`); `waiting_for` codes in brackets:
    - turnaround state `LOADED`, i.e. all loading complete (`loading`),
    - chocks removed and GPU disconnected, not pending (`chocks`, `gpu`),
    - jetway retraction started (`jetway`, 8.8.5),
    - on ground and ground speed < 0.5 kt (`stopped`),
    - parking brake set (`parking_brake`).
-3. **Driving up and connecting** are done by BP without further input,
-   because the parking brake is set.
+2. **Driving up and connecting** are done by BP without further input,
+   because the parking brake is set. With the nose wheel lifted BP waits
+   for the route: status `waiting_route` (`PUSHBACK_WAITING_ROUTE`).
+3. **Plan the route** once cleared by ATC: **Plan pushback** (button,
+   command `smartLoad/pushback_plan`, only in `waiting_route`) sends
+   `BetterPushback/start`, which opens the planner in the late plan
+   (`PUSHBACK_PLANNER`). The pilot draws the route and closes the planner;
+   closed without a route, it can be opened again. With the option
+   `auto.pushback_planner` (default off, decision Q10) smartLoad opens the
+   planner once by itself on entering `waiting_route`. Planning before the
+   truck is connected is not offered (decision Q11): the route would be
+   fixed with the call again. When `bp/plan_complete` = 1 the route is
+   fixed: `connected` (`PUSHBACK_CONNECTED` "Route set: release the
+   parking brake …").
 4. **Start of the push:** in `connected` the **pilot releases the parking
    brake** (BP's only trigger for pushing); BP starts pushing
    (`PUSHBACK_STARTED`). smartLoad has no Start button and does not move
-   the brake (decision 2026-11-24).
+   the brake (decision 2026-11-24). Released earlier, in `waiting_route`,
+   nothing happens (BP still waits for the route).
 5. **End of the route:** BP stops the aircraft on the toe brakes; status
    `stopped` (`PUSHBACK_STOPPED`). The pilot sets the parking brake;
    smartLoad does not.
@@ -943,15 +966,25 @@ steps and no buttons; BP works as without smartLoad.
    "Released, pin shown (left/right)". The truck drives away by itself.
 
 **Cancel pushback** (button, command `smartLoad/pushback_cancel`): before
-the truck is called it only clears "planned"; afterwards it sends
-`BetterPushback/stop` (`PUSHBACK_CANCELLED`); BP then stops and the
-pushback ends with steps 5–7.
+the truck is called it clears "requested", i.e. no truck for this flight
+(e.g. a power-out stand, status `not_requested`); afterwards it sends
+`BetterPushback/stop` (`PUSHBACK_CANCELLED`); before connecting the truck
+disappears, connected (also in `waiting_route`) BP stops, disconnects and
+the pushback ends with steps 5–7. A cancelled pushback is not called again.
+
+**Request pushback** (button, command `smartLoad/pushback_request`):
+requests the pushback again after a cancel or a failure (`failed`), or for
+a second pushback after `released` (`PUSHBACK_REQUESTED`); the truck is
+called as in step 1.
 
 **Pushbacks started directly in BP** (its menu or commands): smartLoad
 shows the status only; it neither releases the brake nor sends
-`disconnect` (decision Q6). The rules of 8.8.6 apply all the same.
+`disconnect` (decision Q6), and shows no `waiting_route` (BP does not tell
+whether such a pushback was started with a route). The rules of 8.8.6
+apply all the same.
 
-"Planned" and the status are reset on a new flight and on arrival.
+"Requested" is set again, and the status reset, on a new flight and on
+arrival.
 
 #### 8.8.5 Jetway
 
@@ -989,40 +1022,49 @@ waiting until the pilot undocks it.
 
 #### 8.8.7 Protocol and commands
 
-- Request (11.3): `pushback` `{action: "plan" | "cancel"}`.
+- Request (11.3): `pushback` `{action: "request" | "plan" | "cancel"}`.
   Errors: `pushback_unavailable` (not available or option off),
-  `not_on_ground`, `invalid_state` (plan while the truck is called, cancel
-  with nothing planned).
+  `not_on_ground` (plan), `invalid_state` (request while requested or the
+  truck is called, plan outside `waiting_route`, cancel with nothing
+  requested).
 - State (11.4): object `pushback`:
-  `{"available": true, "status": "waiting", "planned": true,
-  "waiting_for": ["loading", "chocks", "gpu", "jetway"],
-  "own": true, "clear_side": null, "enabled": true}`.
-  `own` = the pushback was called by smartLoad (false for one started in
-  BP); `clear_side` is `"left"`/`"right"` once released, else `null`.
-- Events: `PUSHBACK_PLANNED`, `PUSHBACK_DRIVING_UP`, `PUSHBACK_CONNECTED`,
+  `{"available": true, "status": "waiting", "requested": true,
+  "planned": false, "waiting_for": ["loading", "chocks", "gpu",
+  "jetway"], "own": true, "clear_side": null, "enabled": true}`.
+  `requested` = the truck is called when ready (8.8.4); `planned` = the
+  route of smartLoad's truck is fixed (`bp/plan_complete`); `own` = the
+  pushback was called by smartLoad (false for one started in BP);
+  `clear_side` is `"left"`/`"right"` once released, else `null`.
+  Since 2026-11-28 the status `not_planned` is replaced by
+  `not_requested`, and `waiting_route` is new.
+- Events: `PUSHBACK_REQUESTED`, `PUSHBACK_DRIVING_UP`,
+  `PUSHBACK_WAITING_ROUTE`, `PUSHBACK_PLANNER`, `PUSHBACK_CONNECTED`,
   `PUSHBACK_STARTED`, `PUSHBACK_STOPPED`, `PUSHBACK_DISCONNECTING`,
-  `PUSHBACK_COMPLETE`,
-  `PUSHBACK_CANCELLED`, `PUSHBACK_FAILED` (warning).
-- X-Plane commands (5.4): `smartLoad/pushback_plan`,
-  `smartLoad/pushback_cancel`.
-- Option (13): `auto.pushback` (bool, default true).
+  `PUSHBACK_COMPLETE`, `PUSHBACK_CANCELLED`, `PUSHBACK_FAILED` (warning).
+- X-Plane commands (5.4): `smartLoad/pushback_request`,
+  `smartLoad/pushback_plan`, `smartLoad/pushback_cancel`.
+- Options (13): `auto.pushback` (bool, default true),
+  `auto.pushback_planner` (bool, default false).
 
 #### 8.8.8 UI
 
 New group **Pushback** in the Load tab below **Ground services**, on every
-detail level: status dot (grey = not planned / off, orange = waiting /
-moving / connecting / disconnecting, green = connected / released, red =
-failed), status text (8.8.3; "(started in Better Pushback)" for one not
-called by smartLoad), and the buttons **Plan pushback** (**Plan pushback
-again** once planned; enabled while the truck is not called) and **Cancel
-pushback**. Without BP, or with the option off, only the text. Option in
-Options → Ground services: "Departure: control Better Pushback".
+detail level: status dot (grey = not requested / off, orange = waiting /
+moving / connecting / waiting for the route / disconnecting, green =
+connected / released, red = failed), status text (8.8.3; "(started in
+Better Pushback)" for one not called by smartLoad), and the buttons
+**Request pushback** (enabled in `not_requested`, `released`, `failed`),
+**Plan pushback** (enabled in `waiting_route`) and **Cancel pushback**
+(enabled otherwise). Without BP, or with the option off, only the text.
+Options in Options → Ground services: "Departure: control Better
+Pushback" and "Departure: open the pushback planner when the truck is
+connected".
 
 Implementation: module `pushback` (status, truck call, disconnect; sim
 access through `sim_io`, which got `plugin_enabled(signature)`), the app
 computes the conditions (`waiting_for`), holds the arrival rule
 (`turn.hold_arrival`) and blocks chocks (`ground.no_chocks`). Dev host:
-`bp add|start|connect|lift|done|away|pin|gone|off`. Tests: `test_pushback`,
+`bp add|start|connect|lift|route|done|away|pin|gone|off`. Tests: `test_pushback`,
 `test_app` (flow), `test_ground` (flight start brake, no chocks), UI
 `test_pushback`.
 
@@ -1032,13 +1074,29 @@ computes the conditions (`waiting_for`), holds the arrival rule
 - Q2 Jetway: use the jetway module (8.7, `feature/jetways`).
 - Q3 Arrival rule after a pushback re-armed once the engines have run.
 - Q4 No chocks while the truck is called / connected.
-- Q5 `connect_first` not used.
+- Q5 `connect_first` not used. *Replaced by Q8 (2026-11-28).*
 - Q6 Pushbacks started in BP: status only.
 - Q7 Option to switch the integration off: yes (`auto.pushback`).
 - smartLoad never moves the parking brake where the pilot is meant to do
   it: neither for the push (no Start pushback button) nor after it. It is
   only released on the chocks at flight start and after loading (8.5,
   8.3a).
+
+Decisions (user, 2026-11-28), after the first use: the route could not be
+changed once the truck was called (a BP limitation, 8.8.1), but ATC may
+give another pushback direction:
+
+- Q8 The truck is always called with `connect_first`; the route is drawn
+  once it is connected (the only way, no option).
+- Q9 The truck is called automatically when ready; **Cancel pushback**
+  before the call means no truck for this flight, **Request pushback**
+  undoes it.
+- Q10 The planner opens with **Plan pushback**; option
+  `auto.pushback_planner` (default off) opens it by itself.
+- Q11 No planning before the truck is connected (the route would be fixed
+  with the call).
+- New actions/commands `request` / `smartLoad/pushback_request`; `plan`
+  only opens the planner in `waiting_route`.
 
 ---
 
@@ -1364,7 +1422,7 @@ named. Unit conversion is done only in the UI.
 | `set_options` | same structure as `options` (only changed fields) | Sequencing, safety options, rates; saved in `smartLoad.json`. |
 | `ground` | `{chocks?: bool, gpu?: bool, jetway?: bool}` | Manual chocks/GPU/jetway, at once. Placing needs the aircraft on the ground; the jetway needs a provider (8.7, else `no_jetway`). |
 | `ready_for_departure` | – | Enable departure rules (not in `DEPARTED`/`UNLOADING`). |
-| `pushback` | `{action: plan\|start\|cancel}` | Better Pushback control (8.8.7); errors `pushback_unavailable`, `invalid_state`. |
+| `pushback` | `{action: request\|plan\|cancel}` | Better Pushback control (8.8.7); errors `pushback_unavailable`, `not_on_ground`, `invalid_state`. |
 | `probe` | – | Run dataref probe, reply `probe_result`. |
 | `export_profile` | – | Write profile skeleton for current aircraft, reply `export_result` `{file}` (error `export_failed`). |
 
@@ -1558,9 +1616,9 @@ shows a function; where it sits follows this layout.
 - Chocks/GPU status with buttons **Place/Remove chocks** and
   **Connect/Disconnect GPU**; jetway status with **Dock/Undock jetway**
   (only when a provider exists, 8.7), each with a status dot.
-- Pushback group (8.8.8): Better Pushback status with **Plan pushback**,
-  **Cancel pushback**, or "Better Pushback not
-  available".
+- Pushback group (8.8.8): Better Pushback status with **Request
+  pushback**, **Plan pushback**, **Cancel pushback**, or "Better Pushback
+  not available".
 
 **Standard** (adds, M2)
 - Pax weight, bags (count, "auto" = bags per passenger), bag weight, taxi
@@ -1743,7 +1801,8 @@ stays open and shows "Not connected" by default, closing is an option.
     "session_start_ground_services": true,
     "arrival_jetway": true,
     "departure_jetway": true,
-    "pushback": true
+    "pushback": true,
+    "pushback_planner": false
   },
   "loading": {
     "sequence": "realistic",
