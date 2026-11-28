@@ -1869,7 +1869,7 @@ and depot 2026-11-28): procedure in `docs/RELEASING.md`.
   same commit = already released (e.g. `main` merged back into `stage`),
   nothing happens; a tag on another commit fails ("raise VERSION");
   `check_version.py --branch` checks beta ↔ stage, release ↔ main.
-  "[no release]" in the commit message: CI only.
+  "[no release]" in the first line of the commit message: CI only.
 - **Jobs:** full CI; control window as PyInstaller apps (Linux x64,
   Windows x64, macOS arm64; pruned, 5.6; Linux started offscreen as a
   check) and as wheel/sdist; one zip per OS (`smartLoad-V-linux-x64.zip`,

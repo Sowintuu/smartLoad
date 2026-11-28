@@ -8,7 +8,7 @@
 # Each push runs the full CI. A release is made when VERSION has no tag
 # yet; a tag on the same commit means "already released" (e.g. main merged
 # back into stage), a tag on another commit fails ("raise VERSION"). A
-# commit message with "[no release]" only runs the CI. Builds: plugin for
+# commit whose first line contains "[no release]" only runs the CI. Builds: plugin for
 # all platforms, control window as standalone apps and as wheel, one zip
 # per OS (plugin + control window in smartLoad/ui/ + the updater's
 # skunkcrafts_updater.cfg, docs/SPEC.md 5.1). The depot (GitHub Pages)
@@ -54,13 +54,18 @@ jobs:
       - name: Check versions, branch and tag
         id: check
         env:
-          NO_RELEASE: ${{ contains(github.event.head_commit.message, '[no release]') }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
           REBUILD_DEPOT: ${{ inputs.rebuild_depot || false }}
           BASE_URL: ${{ vars.DEPOT_BASE_URL }}
           OWNER: ${{ github.repository_owner }}
           REPO: ${{ github.event.repository.name }}
         run: |
           version=$(python3 scripts/release/check_version.py)
+          # Only the first line counts (a message may mention the marker)
+          NO_RELEASE=false
+          if printf '%s\n' "$COMMIT_MESSAGE" | head -n 1 | grep -qF '[no release]'; then
+            NO_RELEASE=true
+          fi
           release=false
           build=false
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then

@@ -30,8 +30,8 @@ It lives in two places, kept equal by `scripts/release/check_version.py`
 **Every push to `stage` or `main` needs a new version** – the workflow
 fails if the version is already released from another commit ("raise
 VERSION"). Exceptions: a commit that is already released (e.g. `main`
-merged back into `stage`) is skipped, and a commit message containing
-`[no release]` only runs the CI (e.g. a typo in the docs). On `stage` the
+merged back into `stage`) is skipped, and a commit whose first line
+contains `[no release]` only runs the CI (e.g. a typo in the docs). On `stage` the
 version must be a beta, on `main` a release.
 
 ## Steps
