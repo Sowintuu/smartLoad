@@ -131,7 +131,9 @@ jobs:
           python-version: "3.12"
 
       - name: Install
-        run: python -m pip install ./ui pyinstaller==6.22.3
+        # certifi: CA fallback for systems whose certificate store the
+        # bundled OpenSSL does not find (smartload_ui/tls.py)
+        run: python -m pip install ./ui pyinstaller==6.22.3 certifi==2026.10.23
 
       - name: Build app
         shell: bash

@@ -13,6 +13,7 @@ import urllib.request
 from PySide6.QtCore import QObject, Signal
 
 from smartload_ui.display import KG_PER_LB
+from smartload_ui.tls import default_context
 
 SIMBRIEF_URL = "https://www.simbrief.com/api/xml.fetcher.php"
 TIMEOUT_S = 15
@@ -156,7 +157,9 @@ def fetch_ofp(pilot, base_url=SIMBRIEF_URL, timeout=TIMEOUT_S):
     """Download and parse the latest OFP of a pilot. Blocks."""
     url = build_url(pilot, base_url)
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as response:
+        with urllib.request.urlopen(
+                url, timeout=timeout,
+                context=default_context()) as response:
             body = response.read()
     except urllib.error.HTTPError as exc:
         # SimBrief answers errors with HTTP 400 and a JSON status.
