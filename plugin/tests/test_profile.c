@@ -184,6 +184,23 @@ static void test_find(void)
     CHECK(strcmp(p.id, "both") == 0);
     CHECK(sl_profile_find(&p, &info, NULL) == 0);
 
+    /* A user profile wins over a better shipped match */
+    snprintf(path, sizeof(path), "%s/user", dir);
+    CHECK(mkdir(path, 0700) == 0);
+    snprintf(path, sizeof(path), "%s/user/mine.json", dir);
+    write_text(path, "{\"schema_version\":1,\"id\":\"mine\","
+                     "\"match\":{\"icao\":\"A319\"}}");
+    CHECK(sl_profile_find(&p, &info, dir) == 1);
+    CHECK(strcmp(p.id, "mine") == 0);
+    /* ... but only if it matches */
+    write_text(path, "{\"schema_version\":1,\"id\":\"mine\","
+                     "\"match\":{\"icao\":\"B738\"}}");
+    CHECK(sl_profile_find(&p, &info, dir) == 1);
+    CHECK(strcmp(p.id, "both") == 0);
+    remove(path);
+    snprintf(path, sizeof(path), "%s/user", dir);
+    rmdir(path);
+
     /* The aircraft's own profile wins, without matching */
     CHECK(mkdir(acf_dir, 0700) == 0);
     snprintf(path, sizeof(path), "%s/smartLoad.json", acf_dir);

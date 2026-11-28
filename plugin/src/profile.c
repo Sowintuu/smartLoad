@@ -628,16 +628,51 @@ static int compare_names(const void *a, const void *b)
     return strcmp((const char *)a, (const char *)b);
 }
 
-int sl_profile_find(sl_profile *out, const sl_aircraft_info *info,
-                    const char *profiles_dir)
+/*
+ * Best match among the *.json files of dir (sorted: same result on every
+ * system). Returns the score (> 0) or 0 if nothing matches.
+ */
+static int best_in_dir(sl_profile *out, const sl_aircraft_info *info,
+                       const char *dir)
 {
     char path[SL_PROFILE_PATH_LEN];
-    const char *slash;
     char (*names)[FILE_NAME_LEN];
     sl_profile *candidate;
     int best = 0;
     int n;
     int i;
+
+    names = malloc(sizeof(*names) * MAX_PROFILE_FILES);
+    candidate = malloc(sizeof(*candidate));
+    if (names == NULL || candidate == NULL) {
+        free(names);
+        free(candidate);
+        return 0;
+    }
+    n = list_json(dir, names, MAX_PROFILE_FILES);
+    qsort(names, (size_t)n, sizeof(*names), compare_names);
+    for (i = 0; i < n; i++) {
+        int score;
+        snprintf(path, sizeof(path), "%s/%s", dir, names[i]);
+        if (sl_profile_load(candidate, path) != 0) {
+            continue;
+        }
+        score = sl_profile_match(candidate, info);
+        if (score > best) {
+            best = score;
+            *out = *candidate;
+        }
+    }
+    free(names);
+    free(candidate);
+    return best;
+}
+
+int sl_profile_find(sl_profile *out, const sl_aircraft_info *info,
+                    const char *profiles_dir)
+{
+    char path[SL_PROFILE_PATH_LEN];
+    const char *slash;
 
     /* 1. The aircraft's own profile. */
     slash = strrchr(info->acf_path, '/');
@@ -651,36 +686,19 @@ int sl_profile_find(sl_profile *out, const sl_aircraft_info *info,
             return 1;
         }
     }
-
-    /* 2. Best match in the profiles folder (sorted: same result on every
-     * system). */
     if (profiles_dir == NULL || profiles_dir[0] == '\0') {
         return 0;
     }
-    names = malloc(sizeof(*names) * MAX_PROFILE_FILES);
-    candidate = malloc(sizeof(*candidate));
-    if (names == NULL || candidate == NULL) {
-        free(names);
-        free(candidate);
-        return 0;
+
+    /* 2. The user's own profiles: never part of an update (SkunkCrafts
+     * depot), so they survive while the shipped ones get fixes. */
+    snprintf(path, sizeof(path), "%s/user", profiles_dir);
+    if (best_in_dir(out, info, path) > 0) {
+        return 1;
     }
-    n = list_json(profiles_dir, names, MAX_PROFILE_FILES);
-    qsort(names, (size_t)n, sizeof(*names), compare_names);
-    for (i = 0; i < n; i++) {
-        int score;
-        snprintf(path, sizeof(path), "%s/%s", profiles_dir, names[i]);
-        if (sl_profile_load(candidate, path) != 0) {
-            continue;
-        }
-        score = sl_profile_match(candidate, info);
-        if (score > best) {
-            best = score;
-            *out = *candidate;
-        }
-    }
-    free(names);
-    free(candidate);
-    return best > 0;
+
+    /* 3. The shipped profiles. */
+    return best_in_dir(out, info, profiles_dir) > 0;
 }
 
 /* ---- applying ------------------------------------------------------------ */

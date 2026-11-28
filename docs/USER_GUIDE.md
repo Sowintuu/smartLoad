@@ -29,9 +29,28 @@ From a release (GitHub → Releases), take the zip for your system:
    `xattr -dr com.apple.quarantine "<X-Plane 12>/Resources/plugins/smartLoad"`.
    The macOS app is for Apple silicon; on Intel Macs use the wheel (below).
 
-**Updating:** delete the old `plugins/smartLoad` folder first, but keep
-your settings `smartLoad.json` (copy it back afterwards), then unpack the
-new zip.
+**Updating with the SkunkCrafts Updater (recommended):** install the
+[SkunkCrafts Updater](https://updater.skunkcrafts.com/) (version 4.2 or
+later). It finds smartLoad in `Resources/plugins/smartLoad/` by itself
+(file `skunkcrafts_updater.cfg`) and updates the plugin, the profiles
+and – on Linux and Windows – the control window. In the drop-down next to
+smartLoad choose the channel:
+
+- **Release** – the tested versions (default).
+- **Beta** – test versions with the newest features and fixes; they may
+  contain errors. Switch back to Release any time; the next update then
+  installs the release.
+
+Close the control window before updating. If X-Plane is running, the
+updater asks whether to update now or once X-Plane is closed; updating
+with X-Plane closed is the safe way. Your settings (`smartLoad.json`),
+your own profiles (`profiles/user/`), exports and log files are never
+changed. On macOS the updater updates the plugin; the control window
+comes with the zip.
+
+**Updating by hand:** delete the old `plugins/smartLoad` folder first, but
+keep your settings `smartLoad.json` and your own profiles
+`profiles/user/` (copy them back afterwards), then unpack the new zip.
 
 **Other Python setups, Intel Macs, a window on another computer:**
 install the wheel with Python 3.10+: `pip install
@@ -216,14 +235,20 @@ smartLoad never writes over your change.
 Profiles are JSON files describing an aircraft: limits (MZFW, MTOW, MLW,
 weight variants), cabin zones with seats, holds with limits, doors, tank
 names and fuelling sequence, payload stations. smartLoad looks for
-`smartLoad.json` in the aircraft folder first, then in
-`Resources/plugins/smartLoad/profiles/`. Format: [SPEC.md](SPEC.md),
+`smartLoad.json` in the aircraft folder first, then for your own profiles
+in `Resources/plugins/smartLoad/profiles/user/`, then for the shipped ones
+in `Resources/plugins/smartLoad/profiles/`. Format: [SPEC.md](SPEC.md),
 section 10.
+
+Put your own or changed profiles into `profiles/user/` (create the
+folder), not into `profiles/`: updates replace the shipped profiles, but
+never touch `profiles/user/`. A matching profile there wins over the
+shipped one.
 
 **Settings → Options → Diagnostics → Export aircraft profile** writes a starting
 profile with everything smartLoad read from the sim to
 `smartLoad/exports/`. Complete it (limits, seats) and copy it to
-`profiles/` or into the aircraft folder as `smartLoad.json`.
+`profiles/user/` or into the aircraft folder as `smartLoad.json`.
 
 ## Troubleshooting
 

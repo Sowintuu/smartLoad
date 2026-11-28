@@ -1,47 +1,110 @@
-# smartLoad release: on a tag vX.Y.Z (matching the VERSION file) build the
-# plugin for all platforms (full CI first), the control window as
-# standalone apps and as wheel, and create a DRAFT GitHub release with one
-# zip per OS (plugin + control window in smartLoad/ui/, docs/SPEC.md 5.1)
-# and the wheel. Versions below 1.0 are marked as pre-release. Publishing
-# the draft is done by hand after testing (docs/RELEASING.md).
+# smartLoad release (docs/RELEASING.md).
 #
-# Run by hand (Actions → Release → Run workflow) it builds everything and
-# keeps the files as a workflow artifact, without creating a release.
+# Push to stage: beta X.Y.ZbN -> pre-release vX.Y.ZbN, SkunkCrafts depot
+#   channel Beta.
+# Push to main (only by pull request): release X.Y.Z -> release vX.Y.Z
+#   (latest), depot channels Release (main) and Beta.
+#
+# Each push runs the full CI. A release is made when VERSION has no tag
+# yet; a tag on the same commit means "already released" (e.g. main merged
+# back into stage), a tag on another commit fails ("raise VERSION"). A
+# commit message with "[no release]" only runs the CI. Builds: plugin for
+# all platforms, control window as standalone apps and as wheel, one zip
+# per OS (plugin + control window in smartLoad/ui/ + the updater's
+# skunkcrafts_updater.cfg, docs/SPEC.md 5.1). The depot (GitHub Pages)
+# holds both channels, rebuilt from the latest releases each time.
+#
+# Run by hand (Actions -> Release -> Run workflow): builds everything and
+# keeps the files as a workflow artifact, without a release; with
+# "rebuild_depot" it only republishes the depot from the existing
+# releases.
 name: Release
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main, stage]
   workflow_dispatch:
+    inputs:
+      rebuild_depot:
+        description: "Only republish the update depot from the existing releases"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   version:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.check.outputs.version }}
+      release: ${{ steps.check.outputs.release }}
+      build: ${{ steps.check.outputs.build }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+      base_url: ${{ steps.check.outputs.base_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # tags
 
-      - name: Check versions and tag
+      - name: Check versions, branch and tag
         id: check
+        env:
+          NO_RELEASE: ${{ contains(github.event.head_commit.message, '[no release]') }}
+          REBUILD_DEPOT: ${{ inputs.rebuild_depot || false }}
+          BASE_URL: ${{ vars.DEPOT_BASE_URL }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
         run: |
-          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            version=$(python3 scripts/release/check_version.py "$GITHUB_REF_NAME")
-          else
-            version=$(python3 scripts/release/check_version.py)
+          version=$(python3 scripts/release/check_version.py)
+          release=false
+          build=false
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            tagged=$(git rev-parse -q --verify "refs/tags/v$version^{commit}" || true)
+            if [ "$NO_RELEASE" = "true" ]; then
+              echo "::notice::[no release] in the commit message: CI only"
+            elif [ "$tagged" = "$GITHUB_SHA" ]; then
+              echo "::notice::v$version is already released from this commit"
+            elif [ -n "$tagged" ]; then
+              echo "::error::v$version is already released (commit $tagged): raise VERSION and __version__ (docs/RELEASING.md)"
+              exit 1
+            else
+              python3 scripts/release/check_version.py --branch "$GITHUB_REF_NAME" > /dev/null
+              release=true
+              build=true
+            fi
+          elif [ "$REBUILD_DEPOT" != "true" ]; then
+            build=true  # run by hand: preview
           fi
-          python3 scripts/release/release_notes.py "$version" > /dev/null
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$build" = "true" ]; then
+            python3 scripts/release/release_notes.py "$version" > /dev/null
+          fi
+          prerelease=false
+          case "$version" in *b*) prerelease=true ;; esac
+          if [ -z "$BASE_URL" ]; then
+            BASE_URL="https://${OWNER,,}.github.io/$REPO/updater"
+          fi
+          {
+            echo "version=$version"
+            echo "release=$release"
+            echo "build=$build"
+            echo "prerelease=$prerelease"
+            echo "base_url=$BASE_URL"
+          } >> "$GITHUB_OUTPUT"
+          echo "version $version, release $release, build $build, depot $BASE_URL"
 
   ci:
     needs: version
+    if: ${{ !inputs.rebuild_depot }}
     uses: ./.github/workflows/ci.yml
 
   ui-app:
     needs: version
+    if: needs.version.outputs.build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -72,6 +135,14 @@ jobs:
           --osx-bundle-identifier org.smartload.ui
           --paths ui ui/packaging/smartload_ui_launcher.py
 
+      # Unused Qt parts and (Linux) duplicate library symlinks out: smaller
+      # zips and update depots (scripts/release/prune_ui.py). Not on macOS
+      # (bundle signature).
+      - name: Prune
+        if: runner.os != 'macOS'
+        shell: bash
+        run: python scripts/release/prune_ui.py dist/smartLoad-UI
+
       # The app goes into smartLoad/ui/ of the OS zip (assemble job). A tar
       # keeps file modes and the symlinks inside the macOS app, which
       # upload-artifact would lose.
@@ -84,6 +155,11 @@ jobs:
             libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 \
             libglib2.0-0
           dist/smartLoad-UI/smartLoad-UI --version
+          # The window must come up after pruning (runs until the timeout)
+          status=0
+          QT_QPA_PLATFORM=offscreen timeout 10 \
+            dist/smartLoad-UI/smartLoad-UI --port 1 || status=$?
+          test "$status" -eq 124
           tar -C dist/smartLoad-UI -cf "ui-${{ matrix.platform }}.tar" .
 
       - name: Package (Windows)
@@ -109,6 +185,7 @@ jobs:
 
   wheel:
     needs: version
+    if: needs.version.outputs.build == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -129,11 +206,13 @@ jobs:
 
   assemble:
     needs: [version, ci, ui-app, wheel]
+    if: needs.version.outputs.build == 'true'
     runs-on: ubuntu-24.04
     permissions:
-      contents: write  # create the draft release
+      contents: write  # create the release
     env:
       VERSION: ${{ needs.version.outputs.version }}
+      BASE_URL: ${{ needs.version.outputs.base_url }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -159,17 +238,18 @@ jobs:
           path: release
 
       # One zip per OS: smartLoad/ with the plugin for that OS, the
-      # profiles, the control window in ui/ and the docs. Linux/Windows:
-      # symlinks are stored as files (not every unzip tool restores
-      # them); macOS keeps them (-y), the app bundle needs them. File
-      # modes are stored as well (the plugin sets a lost execute bit).
+      # profiles, the control window in ui/, the docs and the updater's
+      # configuration (depot of that OS). Linux/Windows: symlinks are
+      # stored as files (not every unzip tool restores them); macOS keeps
+      # them (-y), the app bundle needs them. File modes are stored as
+      # well (the plugin sets a lost execute bit).
       - name: OS zips
         run: |
           mkdir -p release
-          for entry in linux-x64:lin_x64:linux-x64:-qr \
-                       windows-x64:win_x64:windows-x64:-qr \
-                       macos:mac_x64:macos-arm64:-qry; do
-            IFS=: read -r name xpl ui zipflags <<< "$entry"
+          for entry in linux-x64:lin_x64:linux-x64:-qr:linux \
+                       windows-x64:win_x64:windows-x64:-qr:windows \
+                       macos:mac_x64:macos-arm64:-qry:macos; do
+            IFS=: read -r name xpl ui zipflags depot_os <<< "$entry"
             root="stage/$name/smartLoad"
             test -f "plugin-all/$xpl/smartLoad.xpl"
             mkdir -p "$root/ui"
@@ -177,28 +257,140 @@ jobs:
             tar -C "$root/ui" -xf "ui-apps/ui-$ui.tar"
             cp LICENSE CHANGELOG.md README.md "$root/"
             cp docs/USER_GUIDE.md "$root/USER_GUIDE.md"
+            python3 scripts/release/depot.py cfg --os "$depot_os" \
+              --version "$VERSION" --base-url "$BASE_URL" \
+              > "$root/skunkcrafts_updater.cfg"
             (cd "stage/$name" && zip "$zipflags" "../../release/smartLoad-$VERSION-$name.zip" smartLoad)
           done
           test -x stage/linux-x64/smartLoad/ui/smartLoad-UI
           test -f stage/windows-x64/smartLoad/ui/smartLoad-UI.exe
           test -x stage/macos/smartLoad/ui/smartLoad-UI.app/Contents/MacOS/smartLoad-UI
+          cat stage/linux-x64/smartLoad/skunkcrafts_updater.cfg
           ls -l release
           (cd release && sha256sum * > SHA256SUMS.txt)
           python3 scripts/release/release_notes.py "$VERSION" > notes.md
 
-      - name: Draft release
-        if: github.ref_type == 'tag'
+      - name: Release
+        if: needs.version.outputs.release == 'true'
+        env:
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
         run: |
-          prerelease=""
-          case "$VERSION" in 0.*) prerelease="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" release/* --draft $prerelease \
-            --title "smartLoad $VERSION" --notes-file notes.md
+          if [ "$PRERELEASE" = "true" ]; then
+            kind="--prerelease --latest=false"
+          else
+            kind="--latest"
+          fi
+          gh release create "v$VERSION" release/* --target "$GITHUB_SHA" \
+            $kind --title "smartLoad $VERSION" --notes-file notes.md
 
       - name: Keep the files (run by hand, no release)
-        if: github.ref_type != 'tag'
+        if: needs.version.outputs.release != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: release-preview-${{ env.VERSION }}
           path: |
             release/*
             notes.md
+
+  # The SkunkCrafts Updater depot on GitHub Pages: <base>/<os>/main from
+  # the latest release, <base>/<os>/beta from the latest release or
+  # pre-release (the release itself after a main release, so that testers
+  # get it too). Rebuilt completely each time (a Pages deployment replaces
+  # the whole site); the blacklist comes from the depot online so far.
+  depot:
+    needs: [version, assemble]
+    if: >-
+      always() &&
+      (needs.version.outputs.release == 'true' || inputs.rebuild_depot) &&
+      (needs.assemble.result == 'success' || needs.assemble.result == 'skipped')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    concurrency:
+      group: depot
+      cancel-in-progress: false
+    env:
+      BASE_URL: ${{ needs.version.outputs.base_url }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Releases for the channels
+        id: tags
+        run: |
+          gh release list --exclude-drafts --limit 100 \
+            --json tagName,isPrerelease,createdAt > releases.json
+          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
+          import json
+          rel = sorted(json.load(open("releases.json")),
+                       key=lambda r: r["createdAt"], reverse=True)
+          main = next((r["tagName"] for r in rel if not r["isPrerelease"]), "")
+          beta = rel[0]["tagName"] if rel else ""
+          print(f"main={main}")
+          print(f"beta={beta}")
+          EOF
+          cat releases.json
+
+      - name: Build the depots
+        env:
+          MAIN_TAG: ${{ steps.tags.outputs.main }}
+          BETA_TAG: ${{ steps.tags.outputs.beta }}
+        run: |
+          mkdir -p site/updater
+          for channel in main beta; do
+            if [ "$channel" = main ]; then tag="$MAIN_TAG"; else tag="$BETA_TAG"; fi
+            if [ -z "$tag" ]; then
+              echo "::warning::no release for the $channel channel yet"
+              continue
+            fi
+            version="${tag#v}"
+            mkdir -p "zips/$tag"
+            if [ ! -e "zips/$tag/.done" ]; then
+              gh release download "$tag" --dir "zips/$tag" \
+                --pattern "smartLoad-$version-*.zip"
+              touch "zips/$tag/.done"
+            fi
+            for entry in linux:linux-x64 windows:windows-x64 macos:macos; do
+              IFS=: read -r os name <<< "$entry"
+              unpacked="unpacked/$tag/$name"
+              rm -rf "$unpacked"
+              mkdir -p "$unpacked"
+              unzip -q "zips/$tag/smartLoad-$version-$name.zip" -d "$unpacked"
+              python3 scripts/release/depot.py build \
+                --src "$unpacked/smartLoad" \
+                --out "site/updater/$os/$channel" \
+                --os "$os" --channel "$channel" --version "$version" \
+                --base-url "$BASE_URL" \
+                --previous "$BASE_URL/$os/$channel" \
+                --changelog "$unpacked/smartLoad/CHANGELOG.md"
+            done
+          done
+          cat > site/index.html <<EOF
+          <!doctype html><meta charset="utf-8"><title>smartLoad updates</title>
+          <p>Update depot of <a href="https://github.com/$GITHUB_REPOSITORY">smartLoad</a>
+          for the <a href="https://updater.skunkcrafts.com/">SkunkCrafts Updater</a>.
+          Releases: <a href="https://github.com/$GITHUB_REPOSITORY/releases">GitHub</a>.</p>
+          EOF
+          size=$(du -sm site | cut -f1)
+          echo "site: $size MB"
+          # GitHub Pages: sites up to 1 GB
+          if [ "$size" -gt 950 ]; then
+            echo "::error::depot is $size MB, GitHub Pages allows 1 GB"
+            exit 1
+          elif [ "$size" -gt 800 ]; then
+            echo "::warning::depot is $size MB, GitHub Pages allows 1 GB"
+          fi
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4

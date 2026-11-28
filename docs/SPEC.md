@@ -204,7 +204,11 @@ X-Plane 12/Resources/plugins/smartLoad/
 │   ├── smartLoad-UI.exe + _internal/  (Windows)
 │   └── smartLoad-UI.app               (macOS, Apple silicon)
 ├── profiles/                    (shipped aircraft profiles, *.json)
+│   └── user/                    (the user's own profiles, 10.1; never updated)
+├── exports/                     (profile exports, 9.4)
 ├── README.md, USER_GUIDE.md, CHANGELOG.md, LICENSE
+├── skunkcrafts_updater.cfg      (SkunkCrafts Updater configuration, 5.6)
+├── skunkcrafts/                 (the updater's own files, once it ran)
 ├── smartLoad.json               (plugin configuration, created on first start)
 ├── smartLoad.log                (own log file, overwritten on each start)
 └── smartLoad-UI.log             (output of the control window started by
@@ -216,12 +220,14 @@ window, unpacked as a whole into `Resources/plugins/`; the control window
 sits in `ui/` (not in `<os>_x64/`, where its libraries could be mixed up
 with the plugin's). X-Plane only loads `*.xpl` files, so `ui/` is ignored.
 The wheel stays for Intel Macs, other Python setups and a window on
-another computer. Updating: delete the old `smartLoad` folder first and
-keep `smartLoad.json` (stale files of an older window version otherwise
-remain in `ui/_internal`).
+another computer. Updating by zip: delete the old `smartLoad` folder first and
+keep `smartLoad.json` and `profiles/user/` (stale files of an older window version otherwise
+remain in `ui/_internal`); the SkunkCrafts Updater deletes them itself
+(5.6).
 
 Profiles can also be placed in the aircraft folder as
-`<aircraft folder>/smartLoad.json`. These have priority over shipped profiles.
+`<aircraft folder>/smartLoad.json` or in `profiles/user/`. These have
+priority over shipped profiles (10.1).
 
 ### 5.2 Modules
 
@@ -304,6 +310,62 @@ state, smartLoad publishes read-only datarefs:
 | `smartLoad/jetway` | int | 0/1 (1 = docked or docking) |
 
 The datarefs are announced to DataRefEditor and DataRefTool when present.
+
+### 5.6 Updates (SkunkCrafts Updater)
+
+Decisions 2026-11-27/28 (user): updates through the
+[SkunkCrafts Updater](https://updater.skunkcrafts.com/) (developer guide
+`PUBLISHING.md` there), plugin **and** control window, with a beta
+channel from the start; the user's data is never overwritten.
+
+- **Depots** (static files on GitHub Pages,
+  `https://sowintuu.github.io/smartLoad/updater/`, repository variable
+  `DEPOT_BASE_URL` overrides it): one per OS (the OS zips differ, the
+  updater cannot pick files per OS) and channel: `<os>/main` (channel
+  **Release**, from the latest release) and `<os>/beta` (channel **Beta**,
+  from the latest release or pre-release; after a release it holds the
+  release too, so that testers get it). `os` = `linux`, `windows`,
+  `macos`. Built by `scripts/release/depot.py` in the release workflow
+  (16.3), the whole site each time.
+- **Configuration** `skunkcrafts_updater.cfg`, in every OS zip and in both
+  depots of that OS, always the same apart from `version`: `name`,
+  `module` = the **main** depot (never the beta URL, the guide's
+  "classic mistake": the client copies `module` from the depot), `version`,
+  `locked|false`, `zone|custom`, `main_name|Release` and the public channel
+  `channel.Beta|<beta depot>` (client 4.2: every user sees Release / Beta
+  in the drop-down and stays on Release until choosing Beta). Versions are
+  compared as text (equality only).
+- **Lists:** whitelist `path|crc32` (zlib, unsigned decimal), sizeslist
+  `path|bytes`, blacklist = files of the depot online so far (and its
+  blacklist) that are gone (compared without case; a file only renamed in
+  case is the same file on Windows/macOS), `changelog.txt` from
+  `CHANGELOG.md` (newest first, entries `- <group>: <text>`; Release
+  leaves out the betas). No lock needed: a Pages deployment switches over
+  at once.
+- **Never in a depot** (so never overwritten or deleted, the client only
+  deletes blacklisted files): `smartLoad.json`, `*.log`, `exports/`,
+  `profiles/user/`, `skunkcrafts/` (the client's own), dot files. Shipped
+  profiles in `profiles/` are updated (fixes arrive); own profiles belong
+  in `profiles/user/` or the aircraft folder (10.1). The options in
+  `smartLoad.json` survive anyway: the plugin reads its defaults and only
+  takes the values found in the file.
+- **macOS:** the depot leaves out `ui/` (the app bundle needs symlinks, a
+  depot cannot express them); the macOS window comes with the zip.
+- **Linux symlinks:** PyInstaller puts symlinks to the Qt/ICU libraries
+  into `ui/_internal/`; the zip and the depot would hold each as a second
+  copy. `scripts/release/prune_ui.py` removes them (the libraries find
+  each other through their RPATH; tested by starting the window) and the
+  Qt parts the window does not use (Quick/QML, PDF, virtual keyboard,
+  translations, Windows `opengl32sw.dll`): Linux depot 172 MB instead of
+  297 MB, Linux zip 63 MB instead of 110 MB (measured 2026-11-28). The
+  workflow fails above 950 MB for the whole site (Pages limit 1 GB) and
+  warns above 800 MB.
+- **While X-Plane runs** the client asks "Update anyway" (Windows: a
+  plugin in use is renamed `.skuold`, removed later) or "When X-Plane
+  closes". Close the control window before updating on Windows (its
+  `.exe`/DLLs are in use). A lost execute bit of the window is set again
+  by the plugin before starting it (12.6).
+
 
 ---
 
@@ -1144,8 +1206,13 @@ This is the main tool for the test session and for creating new profiles.
 ### 10.1 Location and priority
 
 1. `<aircraft folder>/smartLoad.json`
-2. `Resources/plugins/smartLoad/profiles/*.json` (first matching profile)
-3. No profile: generic adapter with sim values and defaults only.
+2. `Resources/plugins/smartLoad/profiles/user/*.json` (the user's own
+   profiles; best match; never part of an update, 5.6)
+3. `Resources/plugins/smartLoad/profiles/*.json` (shipped; best match)
+4. No profile: generic adapter with sim values and defaults only.
+
+A user profile wins as soon as it matches at all, even if a shipped one
+matches more criteria (decision 2026-11-28: the user's own data first).
 
 Values from a profile override sim values; missing values are taken from the
 sim, then from defaults.
@@ -1774,7 +1841,9 @@ configure (SDK download, cached), build plugin + tests + dev host,
 `pip install -e ui[dev]`, flake8 (UI and `scripts/sim`), pytest
 (offscreen, end-to-end against the dev host); the installed
 `smartLoad/` folder (lin_x64 + profiles) is uploaded as artifact.
-Triggers: push to `main`, pull requests, manual.
+Triggers: pull requests, manual, and the release workflow (every push to
+`main` and `stage`). Also runs the release script tests
+(`scripts/release/tests`).
 
 Job `windows` (windows-2022, MSVC): builds `win_x64/smartLoad.xpl`
 (links `XPLM_64.lib`, Winsock); the unit tests and the dev host use POSIX
@@ -1787,17 +1856,30 @@ Every CI build also checks that `VERSION` and the UI's `__version__`
 agree (`scripts/release/check_version.py`). CI can be called by other
 workflows (`workflow_call`).
 
-**Release** (`.github/workflows/release.yml`, 2026-10-27, M6): on a tag
-`vX.Y.Z` that matches `VERSION` – full CI, control window as PyInstaller
-apps (Linux x64, Windows x64, macOS arm64) and as wheel/sdist; one zip
-per OS (`smartLoad-X.Y.Z-linux-x64.zip`, `-windows-x64.zip`, `-macos.zip`)
-with the plugin for that OS and the app in `smartLoad/ui/` (5.1, since
-2026-11-24), checksums;
-creates a **draft** GitHub release (pre-release below 1.0) with the text
-from `CHANGELOG.md`. Run by hand it builds everything without a release
-(artifact `release-preview-…`). Procedure: `docs/RELEASING.md`. Version
-scheme: semantic versioning, first release 0.1.0; below 1.0 until the
-author has tested everything.
+**Release** (`.github/workflows/release.yml`; 2026-10-27, M6; branches
+and depot 2026-11-28): procedure in `docs/RELEASING.md`.
+
+- **Branches** (decision 2026-11-28): `stage` = betas `X.Y.ZbN` (PEP 440,
+  so the wheel takes them as they are; CMake uses the numbers only),
+  every push → **pre-release** `vX.Y.ZbN` + depot channel Beta. `main` =
+  releases `X.Y.Z`, only by pull request from `stage` (exception: the
+  first one, 0.2.0) → **release** `vX.Y.Z` (latest) + depots Release and
+  Beta. Published at once (no draft).
+- **Version guard:** a release needs a version without tag. A tag on the
+  same commit = already released (e.g. `main` merged back into `stage`),
+  nothing happens; a tag on another commit fails ("raise VERSION");
+  `check_version.py --branch` checks beta ↔ stage, release ↔ main.
+  "[no release]" in the commit message: CI only.
+- **Jobs:** full CI; control window as PyInstaller apps (Linux x64,
+  Windows x64, macOS arm64; pruned, 5.6; Linux started offscreen as a
+  check) and as wheel/sdist; one zip per OS (`smartLoad-V-linux-x64.zip`,
+  `-windows-x64.zip`, `-macos.zip`) with the plugin for that OS, the app
+  in `smartLoad/ui/` and `skunkcrafts_updater.cfg`; checksums; text from
+  `CHANGELOG.md`; then the depot (5.6) on GitHub Pages (environment
+  `github-pages`, which must allow the branches `main` and `stage`).
+- **By hand:** builds everything without a release (artifact
+  `release-preview-…`); with `rebuild_depot` it only republishes the
+  depot from the existing releases.
 
 ### 16.2 Test session with X-Plane (later)
 
@@ -1832,6 +1914,7 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | T1 | **Test session with X-Plane** (Linux), fix datarefs and tuning. | done 2026-10-25 (TESTPLAN results) |
 | M6 | Windows and macOS builds, CI, packaging, README/user guide, first public release (GPL). | CI green on Linux, Windows, macOS; release workflow and packaging done 2026-10-27 (0.1.0 not tagged yet); Windows/macOS builds not yet tested in X-Plane |
 | M7 | Jetway control (8.7): X-Plane 12 jetways and openSAM, automatic rules, UI row and options. | written 2026-11-22, merged to `main` 2026-11-27 (unit/e2e tests), sim check open (O-18) |
+| M9 | Updates with the SkunkCrafts Updater (5.6), release branches `stage`/`main`, user profiles in `profiles/user/`, smaller control window. | written 2026-11-28 (tests for the release scripts), first release 0.2.0; check with the real updater open (O-20) |
 | M8 | Better Pushback control (8.8, O-15): status, plan/cancel, automatic truck call and disconnect, UI group, option; parking brake released at flight start (8.5). | written 2026-11-24, merged to `main` 2026-11-27 (unit/e2e tests), sim check open (O-19) |
 
 ---
@@ -1846,7 +1929,7 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | O-4 | Chocks removal rule | Parking brake transition + beacon rule (8.3) to be checked in practice. |
 | O-5 | CG / %MAC | ToLiss: `AirbusFBW/CGLocationPercent`, sent as `cg_mac_pct` in the state (M5). Generic: open – needs LEMAC and MAC length in X-Plane coordinates (`acf_cgZ_original` + `cgz_ref_to_default`), which profile authors can hardly provide. |
 | O-6 | Start of UI from plugin | Done 2026-11-24 (12.6): menu item, command `smartLoad/start_ui`, option "start with each flight", single instance, `bye` + option to close with X-Plane. **To verify in the sim** (Linux via Steam, Windows, macOS). |
-| O-7 | UI packaging | Done 2026-10-27: PyInstaller apps (Linux, Windows, macOS arm64, unsigned) and wheel. 2026-11-24: one zip per OS with plugin and window (5.1). Open: signing/notarising, Intel Mac app, smaller app (Qt modules not used, ~170 MB unpacked, Linux zip ~110 MB). |
+| O-7 | UI packaging | Done 2026-10-27: PyInstaller apps (Linux, Windows, macOS arm64, unsigned) and wheel. 2026-11-24: one zip per OS with plugin and window (5.1). 2026-11-28: unused Qt parts and Linux library symlinks removed (5.6). Open: signing/notarising, Intel Mac app. |
 | O-8 | Generic datarefs | All names in 8.1 and 9.3 (incl. `acf_tank_X`, `ENGN_running`) to be verified in T1. |
 | O-9 | UI layout | Done 2026-10-26: tabs + Options window (12.2). |
 | O-10 | Always on top under Wayland (v1.1) | KWin ignores Qt's stay-on-top hint for Wayland windows (tested 2026-10-26, KDE Plasma): the option has no effect there. Workarounds today: KDE "Keep Above Others" (Alt+F3) / window rule, or `QT_QPA_PLATFORM=xcb`. Works on X11, Windows, macOS (to verify). |
@@ -1859,3 +1942,4 @@ Summary (the detailed checklist is `docs/TESTPLAN.md`):
 | O-17 | Boarding start from the SimBrief off-block time (user, 2026-10-26, v1.1) | Use the planned off-block time from the SimBrief OFP (`times/sched_out`) to suggest when to start boarding, based on the expected loading duration (pax, doors, rates, fuelling, sequence). Optional: start boarding automatically at that time so loading completes on time. Decided 2026-10-26: time reference is an option (real time / sim time, default real time); the reserve between loading complete and off-block is an option, default 10 min (real operations: boarding complete about STD −10 min, final loadsheet, doors closed about STD −5 min, then pushback). |
 | O-19 | Better Pushback sim check (8.8) | To verify in the sim: plugin signature and datarefs as read from the source; `bp/anim/lift` = 1 when lifted and `bp/anim/clear_signal` ±1 with the pin; `bp/connected` timing; `BetterPushback/disconnect` closes BP's Disconnect/Reconnect buttons; planner from `start_planner` and the automatic planner when no route was drawn; ToLiss A319/A346 parking brake read by BP; parking brake release at flight start (ToLiss command right after loading the flight). |
 | O-18 | Jetway sim check (8.7) | To verify in the sim: `sim/ground_ops/jetway` docks/retracts the stand's jetways as assumed, how long the motion takes (assumed 45 s), whether it needs a door open and what happens at stands without a jetway; X-Plane's own jetways at flight start (retracted?); openSAM status values during docking, timing of `opensam/jetway/status`, multi-door docking (L1 + L2) and the `JETWAY_NONE` / `JETWAY_FAILED` timeouts. |
+| O-20 | SkunkCrafts Updater check (5.6) | To verify with the real client (4.2.x) on Linux and Windows: a fresh 0.2.0 install from the zip shows "up to date"; a changed file shows "repair"; channel drop-down Release / Beta; a beta update and the way back to Release; files removed in a new version deleted (blacklist); `smartLoad.json`, logs, `profiles/user/`, `exports/` untouched; update while X-Plane runs (Windows `.skuold`), control window starts after an update (execute bit on Linux). |

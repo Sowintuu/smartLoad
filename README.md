@@ -34,8 +34,10 @@ Releases are on the GitHub **Releases** page: one zip per system (Linux,
 Windows, macOS) with the plugin and the control window – unpack it into
 `X-Plane 12/Resources/plugins/` and start the window from X-Plane
 (Plugins → smartLoad → Start control window). The control window is also
-available as Python wheel. Versions below 1.0 are test versions. How a release is
-made: [docs/RELEASING.md](docs/RELEASING.md).
+available as Python wheel. Once installed, the
+[SkunkCrafts Updater](https://updater.skunkcrafts.com/) keeps smartLoad up
+to date (channels **Release** and **Beta**). Betas (`X.Y.ZbN`) are test
+versions. How a release is made: [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Quick start from source (Linux)
 

@@ -1,9 +1,11 @@
 # Changelog
 
-All notable changes. Versions follow semantic versioning; versions below
-1.0 are pre-releases for testing.
+All notable changes. Versions follow semantic versioning; X.Y.ZbN are
+betas (stage branch, SkunkCrafts Updater channel Beta).
 
-## [Unreleased] – Better Pushback (M8)
+## [0.2.0] – 2026-11-28
+
+First published release.
 
 ### Plugin
 - Better Pushback control (only through its commands and datarefs):
@@ -18,14 +20,6 @@ All notable changes. Versions follow semantic versioning; versions below
   `auto.pushback`.
 - Flight start at a gate: the parking brake is released once the chocks are
   in place.
-
-### Control window
-- **Pushback** group on the Load tab (status dot, text, **Plan pushback**,
-  **Cancel pushback**); option "Departure: control Better Pushback".
-
-## [Unreleased] – Jetways (M7)
-
-### Plugin
 - Jetway control: X-Plane 12 jetways (`sim/ground_ops/jetway`) and
   openSAM (commands and status dataref). Docked at a gate at flight start
   and after arrival, retracted once boarding is complete and the doors are
@@ -33,14 +27,29 @@ All notable changes. Versions follow semantic versioning; versions below
   the jetway; passengers wait while it moves. Command
   `smartLoad/jetway_toggle`, dataref `smartLoad/jetway`, options
   `arrival_jetway` and `departure_jetway`.
+- Own aircraft profiles go to `profiles/user/` and have priority over the
+  shipped ones in `profiles/`; updates replace the shipped profiles and
+  never touch `profiles/user/`, `exports/` or `smartLoad.json`.
 
 ### Control window
+- **Pushback** group on the Load tab (status dot, text, **Plan pushback**,
+  **Cancel pushback**); option "Departure: control Better Pushback".
 - Jetway row with status dot and **Dock jetway / Undock jetway** on the
   Load tab; two new ground service options.
 
-## [0.1.0] – unreleased
+### Packaging
+- Updates with the SkunkCrafts Updater: every zip contains
+  `skunkcrafts_updater.cfg`; channels **Release** (main) and **Beta**
+  (test versions from the stage branch). On macOS the updater updates the
+  plugin, the control window comes with the zip.
+- Smaller control window (unused Qt parts left out; Linux zip about
+  60 MB instead of about 110 MB).
+- Releases: versions X.Y.Z from the main branch, betas X.Y.ZbN from the
+  stage branch, published automatically.
 
-First test release.
+## [0.1.0] – not published
+
+Internal test version.
 
 ### Plugin (X-Plane 12, Linux / Windows / macOS)
 - Real-time loading of passengers, bags, freight and fuel with realistic

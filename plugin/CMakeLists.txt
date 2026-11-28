@@ -4,8 +4,11 @@
 cmake_minimum_required(VERSION 3.20)
 # The version lives in the repository's VERSION file (also used by the UI
 # and the release workflow, see scripts/release/check_version.py).
+# A beta is X.Y.ZbN (stage branch, docs/RELEASING.md): CMake only takes the
+# numbers, the plugin reports the full string.
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION" SL_VERSION_FILE LIMIT_COUNT 1)
-project(smartLoad VERSION ${SL_VERSION_FILE} LANGUAGES C)
+string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" SL_VERSION_NUMBERS "${SL_VERSION_FILE}")
+project(smartLoad VERSION ${SL_VERSION_NUMBERS} LANGUAGES C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -79,7 +82,7 @@ add_library(smartload_core STATIC
     src/ui_launch.c
 )
 target_include_directories(smartload_core PUBLIC src)
-target_compile_definitions(smartload_core PUBLIC SL_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(smartload_core PUBLIC SL_VERSION="${SL_VERSION_FILE}")
 target_compile_options(smartload_core PRIVATE ${SL_WARNINGS})
 target_link_libraries(smartload_core PUBLIC cjson)
 if(WIN32)

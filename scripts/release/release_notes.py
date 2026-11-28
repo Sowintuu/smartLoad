@@ -12,23 +12,27 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # (file, what) of the release; {v} = version
 FILES = (
-    ("smartLoad-{v}-plugin.zip",
-     "The X-Plane plugin for Linux, Windows and macOS. Unpack it into "
+    ("smartLoad-{v}-linux-x64.zip",
+     "Linux: plugin and control window. Unpack it into "
      "`X-Plane 12/Resources/plugins/` (you get `plugins/smartLoad/`)."),
-    ("smartLoad-UI-{v}-linux-x64.tar.gz",
-     "Control window for Linux: unpack, run `smartLoad-UI/smartLoad-UI`."),
-    ("smartLoad-UI-{v}-windows-x64.zip",
-     "Control window for Windows: unpack, run "
-     "`smartLoad-UI\\smartLoad-UI.exe`."),
-    ("smartLoad-UI-{v}-macos-arm64.zip",
-     "Control window for Macs with Apple silicon: unpack, open "
-     "`smartLoad-UI.app`."),
+    ("smartLoad-{v}-windows-x64.zip",
+     "Windows: plugin and control window, unpack the same way."),
+    ("smartLoad-{v}-macos.zip",
+     "macOS: plugin (universal) and control window for Apple silicon, "
+     "unpack the same way."),
     ("smartload_ui-{v}-py3-none-any.whl",
-     "Control window as Python package (any system with Python 3.10+): "
-     "`pip install smartload_ui-{v}-py3-none-any.whl`, then "
-     "`smartload-ui`."),
+     "Control window as Python package (any system with Python 3.10+, "
+     "e.g. Intel Macs): `pip install smartload_ui-{v}-py3-none-any.whl`, "
+     "then `smartload-ui`."),
     ("SHA256SUMS.txt", "Checksums."),
 )
+
+UPDATER = """\
+Installed once, smartLoad can be kept up to date with the [SkunkCrafts
+Updater](https://updater.skunkcrafts.com/) (channel **Release**, or
+**Beta** for the test versions); on macOS it updates the plugin, the
+control window comes with the zip. See the user guide.
+"""
 
 UNSIGNED = """\
 The apps are not signed: Windows shows "Windows protected your PC" (More
@@ -42,12 +46,12 @@ def downloads(version):
     rows = [f"| `{name.format(v=version)}` | {what.format(v=version)} |"
             for name, what in FILES]
     return ("## Downloads\n\n| File | What |\n|---|---|\n"
-            + "\n".join(rows) + "\n\n" + UNSIGNED)
+            + "\n".join(rows) + "\n\n" + UNSIGNED + "\n" + UPDATER)
 
 
 PRERELEASE = """\
-> **Pre-release for testing.** Versions below 1.0 are not yet feature
-> complete and may change behaviour between versions.
+> **Beta for testing** (branch stage). It may contain errors and change
+> behaviour before the next release.
 
 """
 
@@ -71,8 +75,7 @@ def main(argv):
         print(f"error: no section '## [{version}]' in CHANGELOG.md",
               file=sys.stderr)
         return 1
-    major = int(version.split(".")[0])
-    print((PRERELEASE if major < 1 else "") + section + "\n\n"
+    print((PRERELEASE if "b" in version else "") + section + "\n\n"
           + downloads(version))
     return 0
 

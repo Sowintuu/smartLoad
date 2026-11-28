@@ -2,9 +2,9 @@
 # tests (end-to-end against the dev host), plugin as build artifact.
 name: CI
 
+# Pushes to main and stage run it through the release workflow
+# (release.yml), pull requests directly.
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
   workflow_call:  # the release workflow runs the full CI first
@@ -77,6 +77,10 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest -q
+
+      - name: Release script tests
+        working-directory: ui
+        run: python -m pytest -q ../scripts/release/tests
 
       - name: Package plugin
         run: |

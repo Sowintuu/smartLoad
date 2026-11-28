@@ -35,12 +35,13 @@ protocol, milestones and open points).
   parking brake release when loaded), O-13 (labels), O-14 (options offline,
   read-only), O-16 (status dots) done 2026-10-27 with unit/e2e tests; the
   new datarefs need a sim check (TESTPLAN part 7).
-- M6 packaging/release done 2026-10-27: `VERSION` file (0.1.0, kept equal to
-  `ui/smartload_ui/__version__`), `CHANGELOG.md`, `.github/workflows/
-  release.yml` (tag `vX.Y.Z` → draft pre-release with plugin zip for all OS,
-  UI apps, wheel), procedure in `docs/RELEASING.md`. Versions stay < 1.0
-  until the user has tested everything. Next: tag v0.1.0 when the user
-  says so, then O-17.
+- M6 packaging/release done 2026-10-27. M9 (2026-11-28, SPEC 5.6, 16.3,
+  `docs/RELEASING.md`): releases from branches – push to `stage` = beta
+  `X.Y.ZbN` → pre-release + SkunkCrafts Updater channel Beta; push to
+  `main` = release `X.Y.Z` → release + channels Release and Beta; depot on
+  GitHub Pages built by `scripts/release/depot.py`; `prune_ui.py` shrinks
+  the window; own profiles in `profiles/user/`. First release 0.2.0. Then
+  O-20 (check with the real updater), O-17.
 - M8 Better Pushback (SPEC 8.8, 2026-11-24, merged to `main` 2026-11-27): module
   `pushback`, only BP's commands/datarefs; smartLoad never moves the
   parking brake for the pushback (released only on the chocks at flight
@@ -76,6 +77,7 @@ protocol, milestones and open points).
 | `ui/smartload_ui/` | PySide6 app: `connection.py` (protocol client), `views/load.py` (Load tab), `views/details.py` (Weights tab), `views/expert.py` (Cabin & doors tab + Expert box), `views/options.py` (Options window), `single_instance.py`, `simbrief.py`, `loadsheet_text.py` |
 | `ui/tests/` | pytest; end-to-end tests start `plugin/build/smartload_devhost` |
 | `scripts/install_linux.sh` | build, test and install into X-Plane |
+| `scripts/release/` | version check, release notes, update depot (`depot.py`), window pruning (`prune_ui.py`), tests in `tests/` |
 
 Core modules (plugin/src): `app` (server, protocol dispatch, aircraft
 setup), `turn` (state machine), `engine` (loading simulation), `ground`
@@ -128,4 +130,11 @@ Sanitizer build (recommended before committing C changes):
   but use the English names of buttons and commands.
 - Clarify details (design choices, defaults) before writing code; ask when
   something is needed (e.g. network access, files from the sim).
-- Commit and push to `main` (the user allowed working on `main`).
+- Branches (decision 2026-11-28): work on feature branches; merge a working
+  version with a new feature or fix into `stage` (allowed without asking)
+  – **raise the version first** (beta `X.Y.ZbN`, CHANGELOG section), every
+  push to `stage` publishes a pre-release. `main` only by pull request
+  from `stage` for a new release `X.Y.Z` (the user merges). Procedure:
+  `docs/RELEASING.md`.
+- Commits: author address `19816667+Sowintuu@users.noreply.github.com`
+  for the user (the private address was removed from the history).

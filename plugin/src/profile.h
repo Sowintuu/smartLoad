@@ -91,7 +91,8 @@ int sl_profile_match(const sl_profile *p, const sl_aircraft_info *info);
 /*
  * Finds the profile for an aircraft: <aircraft folder>/smartLoad.json
  * first (used without matching), then the best match among the *.json
- * files in profiles_dir (may be NULL). Invalid files are skipped.
+ * files in profiles_dir/user (the user's own profiles), then in
+ * profiles_dir (shipped; may be NULL). Invalid files are skipped.
  * Returns 1 if found.
  */
 int sl_profile_find(sl_profile *out, const sl_aircraft_info *info,

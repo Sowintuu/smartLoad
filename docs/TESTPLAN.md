@@ -192,6 +192,24 @@ DataRefTool on `bp/started`, `bp/connected`, `bp/op_complete`,
 | 9.14 | BP refuses (e.g. engines running before the call) | "Better Pushback did not start or stopped" after 10 s; **Plan pushback** again possible |
 | 9.15 | Option "Departure: control Better Pushback" off | status "Better Pushback control off (Options)", BP works on its own |
 
+## 10. SkunkCrafts Updater (M9, 2026-11-28, SPEC 5.6, O-20)
+
+SkunkCrafts Updater 4.2.x installed, X-Plane closed unless noted. Fresh
+install of the 0.2.0 zip (Linux, then Windows).
+
+| # | Check | Expected |
+|---|---|---|
+| 10.1 | Updater after unpacking the zip | smartLoad listed (Resources/plugins), version 0.2.0, "up to date" |
+| 10.2 | Change a file in `profiles/` | "repair"; Update restores it |
+| 10.3 | Own files: `smartLoad.json` changed, `profiles/user/x.json`, `exports/`, logs | never "repair", unchanged after any update |
+| 10.4 | Channel drop-down | **Release** and **Beta**; Release selected |
+| 10.5 | Choose Beta with a newer beta published | "new version"; update installs it; plugin and window show the beta version; changelog tab shows the beta |
+| 10.6 | Back to Release | the next update installs the release again |
+| 10.7 | A file removed in a new version (e.g. in `ui/_internal`) | deleted by the update |
+| 10.8 | Update while X-Plane runs | updater asks (update now / when X-Plane closes); Windows: in-use plugin renamed `.skuold`, gone after a later check |
+| 10.9 | Start the window after an update (Linux) | starts (plugin sets the execute bit again) |
+| 10.10 | macOS | plugin updated, `ui/` untouched |
+
 ## Results
 
 ### Session 1 – 2026-10-25, X-Plane 12.4.3, Laminar A330-300 at EDDH gate 06
